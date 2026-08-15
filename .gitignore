@@ -1,1 +1,4 @@
 .pio
+m5stick/managed_components/
+pc/config.yaml
+pc/debug_wavs/
