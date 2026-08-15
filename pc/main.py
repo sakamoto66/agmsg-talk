@@ -25,6 +25,7 @@ import yaml
 import agmsg_client
 import transcribe
 from ble_receiver import BleReceiver
+from whisper_server import WhisperServerManager
 
 logger = logging.getLogger(__name__)
 
@@ -34,11 +35,27 @@ def load_config(path: str) -> dict:
         return yaml.safe_load(f)
 
 
-async def process_messages(queue: "asyncio.Queue[tuple[int, bytes]]", config: dict) -> None:
-    whisper_cfg = config["whisper"]
+def make_transcribe_fn(whisper_cfg: dict, server_manager: WhisperServerManager | None):
+    """config['whisper'].backendに応じてPCM->テキスト変換の関数を返す。"""
+    language = whisper_cfg.get("language", "ja")
+    debug_wav_dir = whisper_cfg.get("debug_wav_dir") or None
+
+    if whisper_cfg.get("backend", "cli") == "server":
+        def transcribe_fn(pcm_bytes: bytes) -> str | None:
+            return transcribe.transcribe_via_server(pcm_bytes, server_manager.base_url, language, debug_wav_dir)
+    else:
+        def transcribe_fn(pcm_bytes: bytes) -> str | None:
+            return transcribe.transcribe(
+                pcm_bytes, whisper_cfg["cli_path"], whisper_cfg["model_path"], language, debug_wav_dir
+            )
+
+    return transcribe_fn
+
+
+async def process_messages(queue: "asyncio.Queue[tuple[int, bytes]]", config: dict, transcribe_fn) -> None:
     agmsg_cfg = config["agmsg"]
     agent_map = agmsg_cfg.get("agent_map", {})
-    send_script = os.path.expanduser(agmsg_cfg.get("send_script", ""))
+    send_script = os.path.expanduser(agmsg_cfg.get("send_script", "")).replace("\\", "/")
     team = agmsg_cfg.get("team", "")
     from_agent = agmsg_cfg.get("from_agent", "")
     force = agmsg_cfg.get("force", False)
@@ -48,14 +65,7 @@ async def process_messages(queue: "asyncio.Queue[tuple[int, bytes]]", config: di
         logger.info("Received %d bytes of PCM (agent_id=%d)", len(pcm_bytes), agent_id)
 
         try:
-            text = await asyncio.to_thread(
-                transcribe.transcribe,
-                pcm_bytes,
-                whisper_cfg["cli_path"],
-                whisper_cfg["model_path"],
-                whisper_cfg.get("language", "ja"),
-                whisper_cfg.get("debug_wav_dir") or None,
-            )
+            text = await asyncio.to_thread(transcribe_fn, pcm_bytes)
         except Exception:
             logger.exception("Transcription failed")
             continue
@@ -82,13 +92,31 @@ async def process_messages(queue: "asyncio.Queue[tuple[int, bytes]]", config: di
 
 async def main_async(config_path: str) -> None:
     config = load_config(config_path)
+    whisper_cfg = config["whisper"]
     queue: "asyncio.Queue[tuple[int, bytes]]" = asyncio.Queue()
     receiver = BleReceiver(config["ble_device_name"], queue)
 
-    await asyncio.gather(
-        receiver.run(),
-        process_messages(queue, config),
-    )
+    server_manager: WhisperServerManager | None = None
+    if whisper_cfg.get("backend", "cli") == "server":
+        server_manager = WhisperServerManager(
+            whisper_cfg["server_path"],
+            whisper_cfg["model_path"],
+            whisper_cfg.get("language", "ja"),
+            whisper_cfg.get("server_host", "127.0.0.1"),
+            whisper_cfg.get("server_port", 8090),
+        )
+        await asyncio.to_thread(server_manager.start)
+
+    transcribe_fn = make_transcribe_fn(whisper_cfg, server_manager)
+
+    try:
+        await asyncio.gather(
+            receiver.run(),
+            process_messages(queue, config, transcribe_fn),
+        )
+    finally:
+        if server_manager is not None:
+            server_manager.stop()
 
 
 def main() -> None:

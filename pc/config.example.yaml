@@ -1,7 +1,14 @@
 ble_device_name: "M5Whisper"
 
 whisper:
+  # "cli": 呼び出しごとにwhisper-cliを起動しモデルをロードし直す(遅いがシンプル)
+  # "server": 起動時にwhisper-serverを1度だけ起動しモデルをロードしたまま常駐させ、
+  #           以降はHTTP経由で文字起こしする(高速)
+  backend: "server"
   cli_path: "C:/tools/whisper-bin-Win32/Release/whisper-cli.exe"
+  server_path: "C:/tools/whisper-bin-Win32/Release/whisper-server.exe"
+  server_host: "127.0.0.1"
+  server_port: 8090
   model_path: "C:/Users/sakam/models/ggml-small.bin"
   language: "ja"
 

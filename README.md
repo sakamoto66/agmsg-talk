@@ -21,3 +21,10 @@ cd pc
 pip install -r requirements.txt
 python main.py --config config.yaml
 ```
+
+## whisperバックエンド
+
+`config.yaml`の`whisper.backend`で文字起こし方式を選べる。
+
+- `server` (推奨): 起動時にwhisper-server.exeを1度だけ起動してモデルをロードしたまま常駐させ、以降はHTTP経由で文字起こしする。呼び出しごとのモデルロードがなく高速。`whisper.server_path`/`server_host`/`server_port`を設定すること。
+- `cli`: 呼び出しごとにwhisper-cli.exeを起動する。シンプルだが毎回モデルをロードし直すため遅い。
