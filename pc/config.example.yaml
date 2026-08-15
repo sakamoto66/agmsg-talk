@@ -1,0 +1,18 @@
+ble_device_name: "M5Whisper"
+
+whisper:
+  cli_path: "C:/tools/whisper-bin-Win32/Release/whisper-cli.exe"
+  model_path: "C:/Users/sakam/models/ggml-small.bin"
+  language: "ja"
+
+agmsg:
+  # agmsgインストール後、実際のパス/チーム名/送信元エージェント名に置き換えること。
+  # team もしくは from_agent が空の場合、agmsgへの送信はスキップされコンソールに警告のみ出力する。
+  send_script: "~/.agents/skills/agmsg/scripts/send.sh"
+  team: ""
+  from_agent: ""
+  # team未登録のエージェントとして送信する場合はtrue (agmsg send.shの--forceに対応)
+  force: false
+  agent_map:
+    1: "claude" # M5StickS3 BtnA
+    2: "cody"   # M5StickS3 BtnB

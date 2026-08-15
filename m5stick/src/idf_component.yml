@@ -1,2 +1,1 @@
-dependencies:
-  espressif/esp-sr: "^2.5.0"
+dependencies: {}
