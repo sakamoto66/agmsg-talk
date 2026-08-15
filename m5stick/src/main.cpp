@@ -171,6 +171,11 @@ extern "C" void app_main() {
     // デフォルトのmagnification(16倍)はやや強く、発話の強い部分でクリッピングしやすいため下げる。
     auto micCfg = M5.Mic.config();
     micCfg.magnification = 8;
+    // BLEコントローラ(優先度23、CPU0固定)とmain_task(CPU0固定)がCPU0を専有するため、
+    // デフォルト設定(優先度2、コア固定なし)のmic_taskがBLE通信中に割り込まれてI2S受信が
+    // 同期を崩し、録音に破損したノイズが混入する事象が確認された。CPU1に固定して回避する。
+    micCfg.task_pinned_core = 1;
+    micCfg.task_priority = 5;
     M5.Mic.config(micCfg);
     M5.Mic.begin();
 
