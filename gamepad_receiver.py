@@ -1,17 +1,15 @@
-"""M5Stick-S3からBLE HID(ゲームパッド)経由でボタンのpress/releaseを受信し、
+"""BLE/USB接続のHIDゲームパッドからボタンのpress/releaseをRaw Input経由で受信し、
 PCマイクで録音するモジュール。
 
-M5Stick側(別リポジトリ ../m5stick-gamepad/src/main.cpp)はNimBLEHIDDeviceでBLE HID over GATTの
-ゲームパッドとして実装している(事前にWindowsの「Bluetoothデバイスの追加」で
-ペアリングが必要)。pygame(SDL2)はこのデバイスをどのバックエンド
-(DirectInput/RAWINPUT/WGI/HIDAPI)でも検出できなかった(Windowsのjoy.cplには
-表示されボタンも反応するのに)ため、Raw Input API(RegisterRawInputDevices)で
-HIDレポートを直接受信する。実機で確認したレポート形式は
-[reportId(1byte)=0x01, buttonBitmask(1byte)] で、bit0=BtnA, bit1=BtnB
-(別リポジトリ ../m5stick-gamepad/src/main.cppのHIDレポート記述子と対応)。
+事前にWindowsの「Bluetoothデバイスの追加」でペアリングが必要(BLE HIDの場合)。
+pygame(SDL2)はこの種のHIDゲームパッドをどのバックエンド(DirectInput/RAWINPUT/
+WGI/HIDAPI)でも検出できないことがある(Windowsのjoy.cplには表示されボタンも
+反応するのに)ため、Raw Input API(RegisterRawInputDevices)でHIDレポートを
+直接受信する。想定するレポート形式は[reportId(1byte), buttonBitmask(1byte)]で、
+ビット位置とagent_idの対応はconfig.yamlのgamepad.button_mapで設定する。
 
 実際の音声録音はRecordingController(PC側のマイク)で行う。押している間録音、
-離したら録音終了しPCMバイト列をキューへ積む(BLE版のBtnA/BtnBと同じ流れ)。
+離したら録音終了しPCMバイト列をキューへ積む。
 
 キーボードフックとは異なり、この受信内容は他アプリの入力を握りつぶすものでは
 ないため、Raw Inputだけで完結できる(WH_KEYBOARD_LLのような複雑な相関は不要)。
@@ -40,9 +38,8 @@ _WNDCLASS_NAME = "AgmsgWhisperGamepadReceiver"
 class GamepadReceiver:
     """button_map: {ビット位置(0始まり): agent_id}。
 
-    M5StickのHIDゲームパッド(bit0=BtnA, bit1=BtnB)からのボタンpress/releaseを
-    Raw Input経由で受け取り、RecordingController.start/stopを呼ぶ
-    (BLE直結/キーボードフックと同じ役割)。
+    HIDゲームパッドからのボタンpress/releaseをRaw Input経由で受け取り、
+    RecordingController.start/stopを呼ぶ(キーボードフックと同じ役割)。
     """
 
     def __init__(self, button_map: dict, controller: RecordingController, loop: asyncio.AbstractEventLoop):
@@ -192,7 +189,7 @@ if __name__ == "__main__":
         loop = asyncio.get_running_loop()
         receiver = GamepadReceiver({0: 1, 1: 2}, _DummyController(), loop)
         receiver.start()
-        print("M5StickのBtnA/BtnBを押してみてください。Ctrl-Cで終了します。")
+        print("ゲームパッドのボタン0/1を押してみてください。Ctrl-Cで終了します。")
         try:
             while True:
                 await asyncio.sleep(0.5)
