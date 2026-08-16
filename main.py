@@ -86,6 +86,18 @@ def make_tts_engine(config: dict) -> TtsEngine | None:
             voicevox_cfg.get("agents"),
         )
 
+    if engine == "openai":
+        from openai_tts import OpenAiTts
+
+        openai_tts_cfg = config.get("openai_tts", {})
+        return OpenAiTts(
+            openai_tts_cfg.get("model", "tts-1"),
+            openai_tts_cfg.get("voice", "alloy"),
+            openai_tts_cfg.get("apikey"),
+            openai_tts_cfg.get("url") or None,
+            openai_tts_cfg.get("agents"),
+        )
+
     raise ValueError(f"Unknown tts.engine: {engine!r}")
 
 

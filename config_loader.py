@@ -1,9 +1,11 @@
 """config.yamlの読み込みと環境変数展開を行うモジュール。
 
-プロジェクトルートに`.env`があれば読み込んだ上で(python-dotenv、既存の
-環境変数は上書きしない)、YAML中の文字列値に含まれる`${VAR_NAME}`または
-`${VAR_NAME:-default}`を環境変数で置換する。APIキーなどの秘匿情報を
-config.yamlに直書きせず.env側に逃がすための仕組み。
+プロジェクトルートに`.env`があれば読み込んだ上で(python-dotenv、.envの値を
+シェル側の既存環境変数より優先する)、YAML中の文字列値に含まれる
+`${VAR_NAME}`または`${VAR_NAME:-default}`を環境変数で置換する。APIキーなど
+の秘匿情報をconfig.yamlに直書きせず.env側に逃がすための仕組み。シェルの
+起動プロファイル等で古い値がexportされたままでも、.envを更新すれば
+それが優先されるようにするため、override=Trueにしている。
 """
 
 import os
@@ -19,7 +21,7 @@ _DOTENV_PATH = Path(__file__).resolve().parent / ".env"
 
 
 def load_config(path: str) -> dict:
-    load_dotenv(_DOTENV_PATH, override=False)
+    load_dotenv(_DOTENV_PATH, override=True)
     with open(path, "r", encoding="utf-8") as f:
         raw = yaml.safe_load(f)
     return _expand(raw)
