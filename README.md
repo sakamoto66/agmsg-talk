@@ -76,7 +76,7 @@ python main.py --config config.yaml --tui
 - 入力欄にテキストを入力して`Enter`: 現在選択中の送信先へagmsg送信する
 - `Tab`: 送信先(`agmsg.agent_map`)を切り替える。入力欄タイトルに現在の送信先が表示される
 - `Ctrl+T`: ログ表示⇔会話表示を切り替える
-- `Ctrl+B`: VOICEVOX読み上げのON/OFFを切り替える(`voicevox.enabled`がfalseの場合は無効)
+- `Ctrl+B`: 読み上げのON/OFFを切り替える(`tts.engine`が未設定の場合は無効)
 - `Ctrl-C` / `Ctrl-Q`: 終了
 
 ## agmsgエージェントとしての受信
@@ -94,10 +94,19 @@ Windowsの「Bluetoothデバイスの追加」でペアリングしておくこ�
 エージェントを対応付ける(既定は空でこの機能自体を使わない)。キーボードフックと同時に
 有効にしておいても競合しない。
 
-## オプション: VOICEVOXでの読み上げ
+## オプション: 読み上げ(TTS)
 
-`config.yaml`の`voicevox.enabled`をtrueにすると、agmsgで受信したメッセージをVOICEVOX COREで
+`config.yaml`の`tts.engine`に使いたいエンジン名を設定すると、agmsgで受信したメッセージを
 読み上げる(TUI利用時は`Ctrl+B`でON/OFF切替可)。install.shはこの機能を自動セットアップしない。
+空文字/省略なら読み上げ機能自体を使わない。
+
+新しいエンジンを追加する場合は、`<engine>_tts.py`に`speak(text: str) -> None`を持つクラスを
+実装し、`main.py`の`make_tts_engine`に分岐を追加し、そのエンジン専用の設定を独立した
+トップレベルセクション(`voicevox:`と同様)として`config.yaml`に追加する。
+
+### VOICEVOX
+
+`tts.engine`を`"voicevox"`にすると、VOICEVOX COREで読み上げる。
 
 1. [VOICEVOX CORE公式ガイド](https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/usage.md)
    に従い`download.exe`を取得し、`voicevox_core`一式をダウンロードする(CUDA版を使う場合は

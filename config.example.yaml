@@ -60,9 +60,13 @@ keyboard_hook:
   #     - "VID_1234&PID_5678"
   device_match: []
 
+tts:
+  # 読み上げに使うエンジン。空文字/省略なら読み上げ機能自体を無効にする。
+  # 対応エンジン: "voicevox" (VOICEVOX COREでのローカル音声合成)
+  engine: ""
+
 voicevox:
-  # trueにすると、agmsgで受信したメッセージをVOICEVOX COREで読み上げる。
-  enabled: false
+  # tts.engineが"voicevox"のときのみ使用する設定。
   # voicevox/download.exeでダウンロードした voicevox_core ディレクトリへのパス
   # (main.pyの起動時カレントディレクトリ、つまりリポジトリルート基準)。
   core_dir: "voicevox/voicevox_core"

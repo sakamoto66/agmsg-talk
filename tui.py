@@ -30,8 +30,8 @@
   入力欄タイトルに現在の送信先が表示される。
 - Ctrl+T: ログ表示⇔会話表示を切り替える(agmsgの送受信本文だけを
   「→ 宛先: 本文」「← 送信元: 本文」の形で表示するモード)。
-- Ctrl+B: VOICEVOX読み上げのON/OFFを切り替える(Ctrl+VはWindowsコンソールに
-  貼り付けとして横取りされるため使わない。config.voicevox.enabledがfalseで
+- Ctrl+B: 読み上げのON/OFFを切り替える(Ctrl+VはWindowsコンソールに
+  貼り付けとして横取りされるため使わない。config.tts.engineが未設定で
   そもそも読み上げ機能が無い場合は、その旨をログに出すだけで何もしない)。
 - Ctrl-C / Ctrl-Q: TUIを終了する
 """
@@ -56,7 +56,7 @@ MAX_LOG_LINES = 500
 class Tui:
     def __init__(self, agent_map: dict, send_fn: SendFn, voice_state=None, voice_available: bool = False):
         """voice_state: main.VoiceStateのインスタンス(.enabled属性を持つ)。
-        Noneの場合はCtrl+Bを無効扱いにする。voice_availableはVOICEVOX自体が
+        Noneの場合はCtrl+Bを無効扱いにする。voice_availableは読み上げエンジン自体が
         (configで)有効かどうか(モデル未ロードならCtrl+Bはログ警告のみ)。
         """
         self._agent_map = agent_map
@@ -151,7 +151,7 @@ class Tui:
 
     def _toggle_voice(self) -> None:
         if not self._voice_available:
-            self.append_line("[音声] VOICEVOXが無効なため切り替えられません(config.yamlのvoicevox.enabledを確認)")
+            self.append_line("[音声] 読み上げエンジンが無効なため切り替えられません(config.yamlのtts.engineを確認)")
             return
         self._voice_state.enabled = not self._voice_state.enabled
         self.append_line(f"[音声] 読み上げを{'ON' if self._voice_state.enabled else 'OFF'}にしました")

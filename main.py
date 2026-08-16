@@ -4,7 +4,7 @@
 使い方:
     python main.py --config config.yaml               # コンソールログのみ(既定)
     python main.py --config config.yaml --tui          # TUIを使う
-    python main.py --config config.yaml --no-voice     # VOICEVOX読み上げをミュートして起動
+    python main.py --config config.yaml --no-voice     # 読み上げをミュートして起動
 """
 
 import argparse
@@ -14,6 +14,7 @@ import logging
 import os
 import sys
 from pathlib import Path
+from typing import Protocol
 
 import yaml
 
@@ -22,7 +23,6 @@ import transcribe
 from gamepad_receiver import GamepadReceiver
 from recording_controller import RecordingController
 from tui import Tui, TuiLogHandler
-from voicevox_tts import VoicevoxTts
 
 logger = logging.getLogger(__name__)
 
@@ -58,23 +58,38 @@ class VoiceState:
         self.enabled = enabled
 
 
-def make_voicevox_tts(voicevox_cfg: dict) -> VoicevoxTts | None:
-    """config['voicevox'].enabledがtrueならVoicevoxTtsを生成する(モデルロードを含む重い処理)。
+class TtsEngine(Protocol):
+    """TTSエンジンに共通の最小インターフェース(speak以外は使わない)。"""
 
-    起動オプションやTUIでの読み上げON/OFF切替後にモデル再ロードなしで即座に
-    再開できるよう、config.voicevox.enabledがtrueである限り--no-voice指定時も
-    モデル自体はロードする(ミュートはVoiceState側で行う)。
+    def speak(self, text: str) -> None: ...
+
+
+def make_tts_engine(config: dict) -> TtsEngine | None:
+    """config['tts']['engine']に応じてTTSエンジンを生成する(モデルロードを含む重い処理)。
+
+    未設定/空文字なら読み上げ機能自体を使わないためNoneを返す。起動オプションや
+    TUIでの読み上げON/OFF切替後にモデル再ロードなしで即座に再開できるよう、
+    engineが設定されている限り--no-voice指定時もエンジン自体は初期化する
+    (ミュートはVoiceState側で行う)。
     """
-    if not voicevox_cfg.get("enabled"):
+    engine = config.get("tts", {}).get("engine") or ""
+    if not engine:
         return None
-    return VoicevoxTts(
-        voicevox_cfg["core_dir"],
-        voicevox_cfg.get("style_id", 3),
-        voicevox_cfg.get("vvm_file", "0.vvm"),
-    )
+
+    if engine == "voicevox":
+        from voicevox_tts import VoicevoxTts
+
+        voicevox_cfg = config.get("voicevox", {})
+        return VoicevoxTts(
+            voicevox_cfg["core_dir"],
+            voicevox_cfg.get("style_id", 3),
+            voicevox_cfg.get("vvm_file", "0.vvm"),
+        )
+
+    raise ValueError(f"Unknown tts.engine: {engine!r}")
 
 
-async def tts_worker(queue: "asyncio.Queue[str]", tts: VoicevoxTts, voice_state: VoiceState) -> None:
+async def tts_worker(queue: "asyncio.Queue[str]", tts: "TtsEngine", voice_state: VoiceState) -> None:
     """読み上げキューを直列に処理する(同時再生を避けるため1件ずつ処理)。
 
     voice_state.enabledがFalseの間は、キューに積まれたテキストを読み上げずに
@@ -87,7 +102,7 @@ async def tts_worker(queue: "asyncio.Queue[str]", tts: VoicevoxTts, voice_state:
         try:
             await asyncio.to_thread(tts.speak, text)
         except Exception:
-            logger.exception("VOICEVOX speech failed")
+            logger.exception("TTS speech failed")
 
 
 async def send_to_agent(
@@ -248,8 +263,7 @@ async def main_async(config_path: str, use_tui: bool = True, voice_enabled: bool
 
     transcribe_fn = make_transcribe_fn(whisper_cfg)
 
-    voicevox_cfg = config.get("voicevox", {})
-    tts: VoicevoxTts | None = await asyncio.to_thread(make_voicevox_tts, voicevox_cfg)
+    tts: TtsEngine | None = await asyncio.to_thread(make_tts_engine, config)
     speak_queue: "asyncio.Queue[str] | None" = asyncio.Queue() if tts is not None else None
     voice_state = VoiceState(enabled=voice_enabled)
 
@@ -315,7 +329,7 @@ def main() -> None:
     parser.add_argument(
         "--no-voice",
         action="store_true",
-        help="起動時にVOICEVOX読み上げをミュートする(TUI利用時はCtrl+Bでいつでも切替可能)",
+        help="起動時に読み上げをミュートする(TUI利用時はCtrl+Bでいつでも切替可能)",
     )
     args = parser.parse_args()
 
