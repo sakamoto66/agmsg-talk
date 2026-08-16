@@ -565,13 +565,13 @@ class KeyboardHook:
     ):
         self._controller = controller
         self._loop = loop
-        self._vk_to_agent: dict[int, int] = {}
-        for name, agent_id in (key_map or {}).items():
+        self._vk_to_agent: dict[int, str] = {}
+        for name, agent_name in (key_map or {}).items():
             vk = VK_NAME_MAP.get(str(name).lower())
             if vk is None:
                 logger.warning("Unknown keyboard_hook key name %r, ignoring", name)
                 continue
-            self._vk_to_agent[vk] = int(agent_id)
+            self._vk_to_agent[vk] = agent_name
 
         self._device_match = [s.lower() for s in (device_match or [])]
 

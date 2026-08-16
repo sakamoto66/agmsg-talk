@@ -100,23 +100,17 @@ async def tts_worker(queue: "asyncio.Queue[str]", tts: "TtsEngine", voice_state:
 
 
 async def send_to_agent(
-    agmsg_cfg: dict, agent_id: int, text: str, on_sent=None
+    agmsg_cfg: dict, to_agent: str, text: str, on_sent=None
 ) -> bool:
-    """文字起こし/手動入力テキストを、agent_id に対応するagmsgエージェントへ送信する。
+    """文字起こし/手動入力テキストを、to_agent(agmsg.agentsのキー)へ送信する。
 
     on_sent が指定されていれば、送信成功時に on_sent(to_agent, body) を呼ぶ
     (TUIの会話表示への転記用)。
     """
-    agent_map = agmsg_cfg.get("agent_map", {})
     send_script = os.path.expanduser(agmsg_cfg.get("send_script", "")).replace("\\", "/")
     team = agmsg_cfg.get("team", "")
     from_agent = agmsg_cfg.get("from_agent") or DEFAULT_FROM_AGENT
     prefix = agmsg_cfg.get("message_prefix", "")
-
-    to_agent = agent_map.get(agent_id) or agent_map.get(str(agent_id))
-    if to_agent is None:
-        logger.warning("No agent mapped for agent_id=%s, skipping agmsg send", agent_id)
-        return False
 
     if not team:
         logger.warning("agmsg team not configured, skipping send")
@@ -132,11 +126,11 @@ async def send_to_agent(
 
 
 async def process_messages(
-    queue: "asyncio.Queue[tuple[int, bytes]]", agmsg_cfg: dict, transcribe_fn, on_sent=None
+    queue: "asyncio.Queue[tuple[str, bytes]]", agmsg_cfg: dict, transcribe_fn, on_sent=None
 ) -> None:
     while True:
-        agent_id, pcm_bytes = await queue.get()
-        logger.info("Received %d bytes of PCM (agent_id=%s)", len(pcm_bytes), agent_id)
+        to_agent, pcm_bytes = await queue.get()
+        logger.info("Received %d bytes of PCM (to_agent=%s)", len(pcm_bytes), to_agent)
 
         try:
             text = await asyncio.to_thread(transcribe_fn, pcm_bytes)
@@ -149,7 +143,7 @@ async def process_messages(
             continue
 
         logger.info("Transcript: %s", text)
-        await send_to_agent(agmsg_cfg, agent_id, text, on_sent=on_sent)
+        await send_to_agent(agmsg_cfg, to_agent, text, on_sent=on_sent)
 
 
 async def _signal_responsiveness_loop() -> None:
@@ -179,23 +173,23 @@ async def register_agent(agmsg_cfg: dict) -> None:
         logger.warning("agmsg agent registration failed (team=%s, agent=%s)", team, from_agent)
 
 
-async def validate_agent_map(agmsg_cfg: dict) -> None:
-    """agent_mapに書かれた送信先名がteamに実在するかを起動時に照合し、
+async def validate_agents(agmsg_cfg: dict) -> None:
+    """agmsg.agentsに書かれた送信先名がteamに実在するかを起動時に照合し、
     存在しないものはタイポ等の疑いとしてwarningを出す(致命的にはしない)。
     """
     send_script = agmsg_cfg.get("send_script", "")
     team = agmsg_cfg["team"]
-    agent_map = agmsg_cfg.get("agent_map", {})
+    agents_cfg = agmsg_cfg.get("agents", {})
 
     known_agents = await asyncio.to_thread(agmsg_client.list_team_agents, send_script, team)
     if not known_agents:
         return
 
-    for button_id, agent_name in agent_map.items():
+    for agent_name in agents_cfg:
         if agent_name not in known_agents:
             logger.warning(
-                "agent_map[%s]=%r is not registered in agmsg team %r (known: %s)",
-                button_id, agent_name, team, ", ".join(known_agents),
+                "agmsg.agents[%r] is not registered in agmsg team %r (known: %s)",
+                agent_name, team, ", ".join(known_agents),
             )
 
 
@@ -235,10 +229,11 @@ async def main_async(config_path: str, use_tui: bool = True, voice_enabled: bool
     config = load_config(config_path)
     whisper_cfg = config["whisper"]
     agmsg_cfg = config["agmsg"]
-    gamepad_cfg = config["gamepad"]
-    queue: "asyncio.Queue[tuple[int, bytes]]" = asyncio.Queue()
+    agents_cfg = agmsg_cfg.get("agents", {})
+    button_map = {cfg["gamepad"]: name for name, cfg in agents_cfg.items() if "gamepad" in cfg}
+    queue: "asyncio.Queue[tuple[str, bytes]]" = asyncio.Queue()
     controller = RecordingController(queue)
-    receiver = GamepadReceiver(gamepad_cfg.get("button_map", {}), controller, asyncio.get_running_loop())
+    receiver = GamepadReceiver(button_map, controller, asyncio.get_running_loop())
 
     keyboard_hook_cfg = config.get("keyboard_hook", {})
     keyboard_hook = None
@@ -264,8 +259,8 @@ async def main_async(config_path: str, use_tui: bool = True, voice_enabled: bool
     tui: Tui | None = None
     if use_tui:
         tui = Tui(
-            agmsg_cfg.get("agent_map", {}),
-            send_fn=lambda agent_id, text: send_to_agent(agmsg_cfg, agent_id, text),
+            list(agents_cfg.keys()),
+            send_fn=lambda to_agent, text: send_to_agent(agmsg_cfg, to_agent, text),
             voice_state=voice_state,
             voice_available=tts is not None,
         )
@@ -279,7 +274,7 @@ async def main_async(config_path: str, use_tui: bool = True, voice_enabled: bool
 
     if agmsg_cfg.get("team"):
         await register_agent(agmsg_cfg)
-        await validate_agent_map(agmsg_cfg)
+        await validate_agents(agmsg_cfg)
 
     receiver.start()
 

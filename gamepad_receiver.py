@@ -6,7 +6,8 @@ pygame(SDL2)はこの種のHIDゲームパッドをどのバックエンド(Dire
 WGI/HIDAPI)でも検出できないことがある(Windowsのjoy.cplには表示されボタンも
 反応するのに)ため、Raw Input API(RegisterRawInputDevices)でHIDレポートを
 直接受信する。想定するレポート形式は[reportId(1byte), buttonBitmask(1byte)]で、
-ビット位置とagent_idの対応はconfig.yamlのgamepad.button_mapで設定する。
+ビット位置と送信先エージェントの対応はconfig.yamlのagmsg.agents.<エージェント名>.gamepad
+で設定する。
 
 実際の音声録音はRecordingController(PC側のマイク)で行う。押している間録音、
 離したら録音終了しPCMバイト列をキューへ積む。
@@ -36,7 +37,7 @@ _WNDCLASS_NAME = "AgmsgWhisperGamepadReceiver"
 
 
 class GamepadReceiver:
-    """button_map: {ビット位置(0始まり): agent_id}。
+    """button_map: {ビット位置(0始まり): エージェント名}。
 
     HIDゲームパッドからのボタンpress/releaseをRaw Input経由で受け取り、
     RecordingController.start/stopを呼ぶ(キーボードフックと同じ役割)。
@@ -113,12 +114,12 @@ class GamepadReceiver:
             self._handle_report(report[1])  # report[0]はReport ID
 
     def _handle_report(self, button_byte: int) -> None:
-        for bit, agent_id in self._bit_to_agent.items():
+        for bit, agent_name in self._bit_to_agent.items():
             is_down = bool(button_byte & (1 << bit))
             was_down = bit in self._pressed_bits
             if is_down and not was_down:
                 self._pressed_bits.add(bit)
-                self._loop.call_soon_threadsafe(self._controller.start, agent_id)
+                self._loop.call_soon_threadsafe(self._controller.start, agent_name)
             elif not is_down and was_down:
                 self._pressed_bits.discard(bit)
                 self._loop.call_soon_threadsafe(self._controller.stop)
@@ -176,8 +177,8 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
     class _DummyController:
-        def start(self, agent_id):
-            print(f"start agent_id={agent_id}")
+        def start(self, agent_name):
+            print(f"start agent_name={agent_name}")
 
         def stop(self):
             print("stop")
@@ -187,7 +188,7 @@ if __name__ == "__main__":
 
     async def _watch() -> None:
         loop = asyncio.get_running_loop()
-        receiver = GamepadReceiver({0: 1, 1: 2}, _DummyController(), loop)
+        receiver = GamepadReceiver({0: "claude", 1: "cody"}, _DummyController(), loop)
         receiver.start()
         print("ゲームパッドのボタン0/1を押してみてください。Ctrl-Cで終了します。")
         try:

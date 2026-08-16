@@ -26,7 +26,7 @@
 - Enter: 入力欄の内容を、現在選択中の送信先へagmsg送信する
   (TextAreaのaccept_handler機能。Enterキーの処理自体はprompt_toolkit本体が
   行うため、修飾キー判定のような環境依存の不具合が起きない)。
-- Tab: 送信先を選ぶ(現在の候補: config.agmsg.agent_mapの1↔2)。
+- Tab: 送信先を選ぶ(候補: config.agmsg.agentsのキー)。
   入力欄タイトルに現在の送信先が表示される。
 - Ctrl+T: ログ表示⇔会話表示を切り替える(agmsgの送受信本文だけを
   「→ 宛先: 本文」「← 送信元: 本文」の形で表示するモード)。
@@ -48,26 +48,25 @@ from prompt_toolkit.layout import HSplit, Layout, Window
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.widgets import Frame, TextArea
 
-SendFn = Callable[[int, str], Awaitable[bool]]
+SendFn = Callable[[str, str], Awaitable[bool]]
 
 MAX_LOG_LINES = 500
 
 
 class Tui:
-    def __init__(self, agent_map: dict, send_fn: SendFn, voice_state=None, voice_available: bool = False):
+    def __init__(self, agent_names: list, send_fn: SendFn, voice_state=None, voice_available: bool = False):
         """voice_state: main.VoiceStateのインスタンス(.enabled属性を持つ)。
         Noneの場合はCtrl+Bを無効扱いにする。voice_availableは読み上げエンジン自体が
         (configで)有効かどうか(モデル未ロードならCtrl+Bはログ警告のみ)。
         """
-        self._agent_map = agent_map
         self._send_fn = send_fn
         self._voice_state = voice_state
         self._voice_available = voice_available
         self._log_lines: list[str] = []
         self._conversation_lines: list[str] = []
         self._view_mode = "log"  # "log" or "conversation"
-        self._target_ids = sorted(int(k) for k in self._agent_map.keys()) or [1]
-        self._current_target = self._target_ids[0]
+        self._target_names = sorted(agent_names) or ["(未設定)"]
+        self._current_target = self._target_names[0]
         self._status = "起動中..."
 
         self._log_buffer = Buffer(read_only=True)
@@ -127,24 +126,20 @@ class Tui:
         if self.app.is_running:
             self.app.invalidate()
 
-    def _agent_name(self, agent_id: int) -> str:
-        return self._agent_map.get(agent_id) or self._agent_map.get(str(agent_id)) or f"agent_id={agent_id}"
-
     def _voice_status_text(self) -> str:
         if not self._voice_available:
             return "音声機能なし"
         return "音声ON" if self._voice_state.enabled else "音声OFF"
 
     def _input_frame_title(self) -> str:
-        target_name = self._agent_name(self._current_target)
         return (
-            f"入力 (送信先: {target_name} / Tab:切替 / Enter:送信 / "
+            f"入力 (送信先: {self._current_target} / Tab:切替 / Enter:送信 / "
             f"Ctrl+T:表示切替 / Ctrl+B:{self._voice_status_text()} / Ctrl-C:終了)"
         )
 
     def _cycle_target(self) -> None:
-        index = self._target_ids.index(self._current_target)
-        self._current_target = self._target_ids[(index + 1) % len(self._target_ids)]
+        index = self._target_names.index(self._current_target)
+        self._current_target = self._target_names[(index + 1) % len(self._target_names)]
         self._input_frame.title = self._input_frame_title()
         if self.app.is_running:
             self.app.invalidate()
@@ -198,16 +193,15 @@ class Tui:
         if not text:
             return False
 
-        agent_id = self._current_target
-        agent_name = self._agent_name(agent_id)
-        self.append_line(f"[手動入力→agent_id={agent_id}] {text}")
+        agent_name = self._current_target
+        self.append_line(f"[手動入力→{agent_name}] {text}")
         self.append_conversation(f"→ {agent_name}: {text}")
-        asyncio.create_task(self._send_and_log(agent_id, text))
+        asyncio.create_task(self._send_and_log(agent_name, text))
         return False  # 送信後は入力欄をクリアする
 
-    async def _send_and_log(self, agent_id: int, text: str) -> None:
+    async def _send_and_log(self, agent_name: str, text: str) -> None:
         try:
-            await self._send_fn(agent_id, text)
+            await self._send_fn(agent_name, text)
         except Exception:
             logging.getLogger(__name__).exception("Manual send failed")
 

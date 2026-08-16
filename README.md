@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/sakamoto66/agmsg-talk/main/install.
 
 完了後:
 
-1. `~/agmsg-talk/config.yaml`を開き、`agmsg.team`/`agmsg.agent_map`を自分のagmsgチーム・エージェント名に書き換える
+1. `~/agmsg-talk/config.yaml`を開き、`agmsg.team`/`agmsg.agents`を自分のagmsgチーム・エージェント名に書き換える
 2. 文字起こし先を`whisper`セクションに設定する([whisper設定](#whisper設定)を参照。既定はOpenAI公式APIで、`~/agmsg-talk/.env`に`OPENAI_API_KEY`の設定が必要)
 3. `cd ~/agmsg-talk && ./run.sh` で起動する
 
@@ -88,7 +88,7 @@ python main.py --config config.yaml --tui
 キー操作:
 
 - 入力欄にテキストを入力して`Enter`: 現在選択中の送信先へagmsg送信する
-- `Tab`: 送信先(`agmsg.agent_map`)を切り替える。入力欄タイトルに現在の送信先が表示される
+- `Tab`: 送信先(`agmsg.agents`)を切り替える。入力欄タイトルに現在の送信先が表示される
 - `Ctrl+T`: ログ表示⇔会話表示を切り替える
 - `Ctrl+B`: 読み上げのON/OFFを切り替える(`tts.engine`が未設定の場合は無効)
 - `Ctrl-C` / `Ctrl-Q`: 終了
@@ -104,8 +104,8 @@ python main.py --config config.yaml --tui
 
 USB/BLE接続のHIDゲームパッドのボタンで録音のstart/stopを行える。BLE接続の場合は事前に
 Windowsの「Bluetoothデバイスの追加」でペアリングしておくこと(通常のゲームコントローラーと
-同じ扱い)。`config.yaml`の`gamepad.button_map`でボタンのビット位置(0始まり)と送信先
-エージェントを対応付ける(既定は空でこの機能自体を使わない)。キーボードフックと同時に
+同じ扱い)。`config.yaml`の`agmsg.agents.<エージェント名>.gamepad`にボタンのビット位置
+(0始まり)を設定する(未設定のエージェントはこの機能を使わない)。キーボードフックと同時に
 有効にしておいても競合しない。
 
 ## オプション: 読み上げ(TTS)
