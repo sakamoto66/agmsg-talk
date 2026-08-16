@@ -14,7 +14,7 @@
 - [Python](https://www.python.org/downloads/windows/) 3.10以降(インストール時に「Add python.exe to PATH」にチェック)
 - agmsgセットアップ済み
 
-Git Bashで以下を実行する(Python仮想環境の構築、whisper.cpp(CPU版)と文字起こしモデルのダウンロード、`config.yaml`の生成までを自動で行う):
+Git Bashで以下を実行する(Python仮想環境の構築、`config.yaml`の生成までを自動で行う):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sakamoto66/agmsg-talk/main/install.sh | bash
@@ -23,7 +23,8 @@ curl -fsSL https://raw.githubusercontent.com/sakamoto66/agmsg-talk/main/install.
 完了後:
 
 1. `~/agmsg-talk/config.yaml`を開き、`agmsg.team`/`agmsg.agent_map`を自分のagmsgチーム・エージェント名に書き換える
-2. `cd ~/agmsg-talk && ./run.sh` で起動する
+2. 文字起こし先を`whisper`セクションに設定する([whisper設定](#whisper設定)を参照。既定はOpenAI公式APIで`whisper.apikey`の設定が必要)
+3. `cd ~/agmsg-talk && ./run.sh` で起動する
 
 既定の入力方式はキーボードフック(テンキーのnumpad1/numpad2キーを押している間録音)。専用ハードウェア無しでこれだけで使い始められる。HIDゲームパッドを使いたい場合は[オプション](#オプション-ゲームパッドを使う場合)を参照。
 
@@ -38,14 +39,23 @@ pip install -r requirements.txt
 python main.py --config config.yaml
 ```
 
-`config.yaml`は`config.example.yaml`をコピーして作成する。whisper.cppバイナリ・モデルは各自用意し、`whisper.cli_path`/`server_path`/`model_path`に設定すること。
+`config.yaml`は`config.example.yaml`をコピーして作成する。文字起こし先(OpenAI公式API/OpenAI互換API/whisper.cpp server)は各自用意し、`whisper`セクションに設定すること。
 
-## whisperバックエンド
+## whisper設定
 
-`config.yaml`の`whisper.backend`で文字起こし方式を選べる。
+本ツールはwhisper文字起こしサーバ自体の起動/停止は行わず、既に起動済みのAPI/サーバにPCM音声を送るクライアントとして動作する。`whisper.api_style`で接続方式を選べる:
 
-- `server` (推奨): 起動時にwhisper-server.exeを1度だけ起動してモデルをロードしたまま常駐させ、以降はHTTP経由で文字起こしする。呼び出しごとのモデルロードがなく高速。`whisper.server_path`/`server_host`/`server_port`を設定すること。
-- `cli`: 呼び出しごとにwhisper-cli.exeを起動する。シンプルだが毎回モデルをロードし直すため遅い。
+- `"openai"` (既定): OpenAI公式API、またはOpenAI互換APIを`openai`ライブラリ経由で叩く。
+- `"whispercpp"`: 別途起動したwhisper.cpp server(examples/server)のネイティブHTTPエンドポイント(`/inference`)を直に叩く。ローカルで無料で動かしたい場合は[whisper/README.md](whisper/README.md)を参照(独立した起動用スクリプトを用意している)。
+
+設定項目:
+
+- `whisper.api_style`: `"openai"`または`"whispercpp"`(既定`"openai"`)。
+- `whisper.url`: `api_style="openai"`の場合はOpenAI互換APIのbase_url(`/v1`まで含める。例: `http://127.0.0.1:8090/v1`)。省略/空文字なら公式OpenAI API(`https://api.openai.com/v1`)に接続する。`api_style="whispercpp"`の場合はwhisper.cpp serverのベースURL(必須。例: `http://127.0.0.1:8090`)。
+- `whisper.model`: `api_style="openai"`の場合のみ使用するモデル名(既定`"whisper-1"`)。
+- `whisper.apikey`: 認証が必要な場合のAPIキー。不要なら空文字(`api_style="whispercpp"`は通常未使用)。
+- `whisper.language`: 文字起こし対象の言語コード(既定`"ja"`)。
+- `whisper.debug_wav_dir`: 送信した音声をデバッグ用に保存するディレクトリ。空文字なら保存しない。
 
 ## TUI
 

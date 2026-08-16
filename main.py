@@ -23,7 +23,6 @@ from gamepad_receiver import GamepadReceiver
 from recording_controller import RecordingController
 from tui import Tui, TuiLogHandler
 from voicevox_tts import VoicevoxTts
-from whisper_server import WhisperServerManager
 
 logger = logging.getLogger(__name__)
 
@@ -35,19 +34,17 @@ def load_config(path: str) -> dict:
         return yaml.safe_load(f)
 
 
-def make_transcribe_fn(whisper_cfg: dict, server_manager: WhisperServerManager | None):
-    """config['whisper'].backendに応じてPCM->テキスト変換の関数を返す。"""
+def make_transcribe_fn(whisper_cfg: dict):
+    """config['whisper']からPCM->テキスト変換の関数を返す。"""
+    api_style = whisper_cfg.get("api_style", "openai")
+    url = whisper_cfg.get("url") or None
+    model = whisper_cfg.get("model", "whisper-1")
     language = whisper_cfg.get("language", "ja")
     debug_wav_dir = whisper_cfg.get("debug_wav_dir") or None
+    apikey = whisper_cfg.get("apikey") or None
 
-    if whisper_cfg.get("backend", "cli") == "server":
-        def transcribe_fn(pcm_bytes: bytes) -> str | None:
-            return transcribe.transcribe_via_server(pcm_bytes, server_manager.base_url, language, debug_wav_dir)
-    else:
-        def transcribe_fn(pcm_bytes: bytes) -> str | None:
-            return transcribe.transcribe(
-                pcm_bytes, whisper_cfg["cli_path"], whisper_cfg["model_path"], language, debug_wav_dir
-            )
+    def transcribe_fn(pcm_bytes: bytes) -> str | None:
+        return transcribe.transcribe(pcm_bytes, api_style, url, model, language, debug_wav_dir, apikey)
 
     return transcribe_fn
 
@@ -249,18 +246,7 @@ async def main_async(config_path: str, use_tui: bool = True, voice_enabled: bool
     elif keyboard_hook_cfg.get("enabled"):
         logger.warning("keyboard_hook is only supported on Windows, ignoring")
 
-    server_manager: WhisperServerManager | None = None
-    if whisper_cfg.get("backend", "cli") == "server":
-        server_manager = WhisperServerManager(
-            whisper_cfg["server_path"],
-            whisper_cfg["model_path"],
-            whisper_cfg.get("language", "ja"),
-            whisper_cfg.get("server_host", "127.0.0.1"),
-            whisper_cfg.get("server_port", 8090),
-        )
-        await asyncio.to_thread(server_manager.start)
-
-    transcribe_fn = make_transcribe_fn(whisper_cfg, server_manager)
+    transcribe_fn = make_transcribe_fn(whisper_cfg)
 
     voicevox_cfg = config.get("voicevox", {})
     tts: VoicevoxTts | None = await asyncio.to_thread(make_voicevox_tts, voicevox_cfg)
@@ -318,8 +304,6 @@ async def main_async(config_path: str, use_tui: bool = True, voice_enabled: bool
         receiver.stop()
         if keyboard_hook is not None:
             keyboard_hook.stop()
-        if server_manager is not None:
-            server_manager.stop()
 
 
 def main() -> None:

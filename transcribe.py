@@ -1,12 +1,21 @@
-"""whisper-cli/whisper-serverを使ってPCM音声データを日本語文字起こしするモジュール。"""
+"""PCM音声データを文字起こしするモジュール。
+
+2つのAPIスタイルに対応する:
+
+- "openai": OpenAI公式API、またはOpenAI互換API(base_urlを差し替え可能)。
+  openaiライブラリ経由でclient.audio.transcriptions.create()を呼ぶ。
+- "whispercpp": 別途起動したwhisper.cpp server(examples/server)のネイティブ
+  HTTPエンドポイント(/inference)を直に叩く。認証機構は無いためapikeyは
+  基本使わない(独自にリバースプロキシ等で認証を挟んでいる場合のみ有効)。
+"""
 
 import datetime
-import subprocess
 import tempfile
 import wave
 from pathlib import Path
 
 import requests
+from openai import OpenAI
 
 SAMPLE_RATE = 16000
 SAMPLE_WIDTH = 2  # 16bit
@@ -17,89 +26,78 @@ CHANNELS = 1
 PAD_SECONDS = 0.5
 PAD_BYTES = int(SAMPLE_RATE * PAD_SECONDS) * SAMPLE_WIDTH
 
-SERVER_REQUEST_TIMEOUT_SECONDS = 120
+REQUEST_TIMEOUT_SECONDS = 120
 
 
 def transcribe(
     pcm_bytes: bytes,
-    cli_path: str,
-    model_path: str,
+    api_style: str,
+    url: str | None,
+    model: str,
     language: str,
     debug_wav_dir: str | None = None,
+    apikey: str | None = None,
 ) -> str | None:
-    """PCMバイト列をwhisper-cliに渡して文字起こしする。結果が空/空白のみならNoneを返す。
+    """PCMバイト列を文字起こしする。結果が空/空白のみならNoneを返す。
 
-    呼び出しごとにモデルをロードし直すため遅い。高速化したい場合は
-    transcribe_via_server()とwhisper_server.WhisperServerManagerを使うこと。
+    api_styleが"whispercpp"ならurlは必須(別途起動したwhisper.cpp serverの
+    ベースURL、例: http://127.0.0.1:8090)。"openai"ならurlはOpenAI互換APIの
+    base_url(/v1まで含める)で、省略/Noneなら公式OpenAI API
+    (https://api.openai.com/v1)に接続する。
     """
     _save_debug_wav(debug_wav_dir, pcm_bytes)
     padded_pcm = _pad(pcm_bytes)
 
     with tempfile.TemporaryDirectory(prefix="agmsg-talk_") as tmpdir:
         wav_path = Path(tmpdir) / "input.wav"
-        out_base = Path(tmpdir) / "output"
-
         _write_wav(wav_path, padded_pcm)
 
-        result = subprocess.run(
-            [
-                cli_path,
-                "-m", model_path,
-                "-l", language,
-                "-nt",
-                "-np",
-                "-otxt",
-                "-of", str(out_base),
-                "-f", str(wav_path),
-            ],
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
+        if api_style == "whispercpp":
+            if not url:
+                raise ValueError('whisper.url is required when api_style is "whispercpp"')
+            text = _transcribe_whispercpp(wav_path, url, language, apikey)
+        else:
+            text = _transcribe_openai(wav_path, url, model, language, apikey)
+
+    return text or None
+
+
+def _transcribe_openai(
+    wav_path: Path, url: str | None, model: str, language: str, apikey: str | None
+) -> str:
+    # 認証不要なセルフホストサーバでもOpenAIクライアントが空文字キーを拒否するため、
+    # 未設定時はダミー値を渡す。
+    client = OpenAI(base_url=url, api_key=apikey or "not-needed", timeout=REQUEST_TIMEOUT_SECONDS)
+
+    with open(wav_path, "rb") as f:
+        response = client.audio.transcriptions.create(
+            model=model,
+            file=f,
+            language=language,
+            response_format="text",
         )
-        if result.returncode != 0:
-            raise RuntimeError(f"whisper-cli failed (exit {result.returncode}): {result.stderr}")
 
-        txt_path = out_base.with_suffix(".txt")
-        if not txt_path.exists():
-            return None
-
-        text = txt_path.read_text(encoding="utf-8").strip()
-        return text or None
+    return str(response).strip()
 
 
-def transcribe_via_server(
-    pcm_bytes: bytes,
-    server_url: str,
-    language: str,
-    debug_wav_dir: str | None = None,
-) -> str | None:
-    """起動済みのwhisper-server(HTTP)にPCMバイト列を渡して文字起こしする。
+def _transcribe_whispercpp(wav_path: Path, url: str, language: str, apikey: str | None) -> str:
+    headers = {"Authorization": f"Bearer {apikey}"} if apikey else None
 
-    モデルはサーバー起動時に一度だけロード済みのため、呼び出しごとの
-    モデルロードが発生せず高速。結果が空/空白のみならNoneを返す。
-    """
-    _save_debug_wav(debug_wav_dir, pcm_bytes)
-    padded_pcm = _pad(pcm_bytes)
+    with open(wav_path, "rb") as f:
+        response = requests.post(
+            f"{url}/inference",
+            files={"file": ("input.wav", f, "audio/wav")},
+            data={
+                "language": language,
+                "response_format": "text",
+                "no_timestamps": "true",
+            },
+            headers=headers,
+            timeout=REQUEST_TIMEOUT_SECONDS,
+        )
+    response.raise_for_status()
 
-    with tempfile.TemporaryDirectory(prefix="agmsg-talk_") as tmpdir:
-        wav_path = Path(tmpdir) / "input.wav"
-        _write_wav(wav_path, padded_pcm)
-
-        with open(wav_path, "rb") as f:
-            response = requests.post(
-                f"{server_url}/inference",
-                files={"file": ("input.wav", f, "audio/wav")},
-                data={
-                    "language": language,
-                    "response_format": "text",
-                    "no_timestamps": "true",
-                },
-                timeout=SERVER_REQUEST_TIMEOUT_SECONDS,
-            )
-        response.raise_for_status()
-
-        text = response.text.strip()
-        return text or None
+    return response.text.strip()
 
 
 def _pad(pcm_bytes: bytes) -> bytes:

@@ -6,16 +6,23 @@ gamepad:
   button_map: {}
 
 whisper:
-  # "cli": 呼び出しごとにwhisper-cliを起動しモデルをロードし直す(遅いがシンプル)
-  # "server": 起動時にwhisper-serverを1度だけ起動しモデルをロードしたまま常駐させ、
-  #           以降はHTTP経由で文字起こしする(高速)
-  backend: "server"
-  cli_path: "C:/tools/whisper-bin-Win32/Release/whisper-cli.exe"
-  server_path: "C:/tools/whisper-bin-Win32/Release/whisper-server.exe"
-  server_host: "127.0.0.1"
-  server_port: 8090
-  model_path: "C:/Users/sakam/models/ggml-small.bin"
+  # "openai": OpenAI公式API、またはOpenAI互換APIをopenaiライブラリ経由で叩く。
+  # "whispercpp": 別途起動したwhisper.cpp server(whisper/README.md参照)の
+  #               ネイティブHTTPエンドポイント(/inference)を直に叩く。
+  api_style: "openai"
+  # api_style="openai"の場合: OpenAI互換APIのbase_url(/v1まで含める)。
+  #   省略/空文字なら公式OpenAI API(https://api.openai.com/v1)に接続する。
+  # api_style="whispercpp"の場合: whisper.cpp serverのベースURL(必須)。
+  #   例: http://127.0.0.1:8090
+  url: "http://127.0.0.1:8090/v1"
+  # api_style="openai"の場合のみ使用するモデル名。
+  model: "whisper-1"
+  # 認証が必要な場合のAPIキー。不要なら空文字のままでよい
+  # (api_style="whispercpp"は通常未使用)。
+  apikey: ""
   language: "ja"
+  # 送受信した音声を保存するディレクトリ。空文字なら保存しない。
+  debug_wav_dir: "debug_wavs"
 
 agmsg:
   # agmsgインストール後、実際のパス/チーム名に置き換えること。

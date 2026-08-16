@@ -1,0 +1,12 @@
+# whisper.cpp(examples/server)のwhisper-server.exeを起動するための設定。
+# コピーしてconfig.yamlを作成すること(config.yamlはgitignore対象)。
+#
+# whisper.cppバイナリ・モデルの入手方法はREADME.mdを参照。
+
+# whisper-server.exeへのパス。
+server_path: "C:/tools/whisper-bin-x64/Release/whisper-server.exe"
+# ggml形式モデルファイルへのパス。
+model_path: "C:/Users/sakam/models/ggml-small.bin"
+language: "ja"
+host: "127.0.0.1"
+port: 8090
