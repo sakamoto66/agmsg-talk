@@ -35,7 +35,7 @@ def transcribe(
     _save_debug_wav(debug_wav_dir, pcm_bytes)
     padded_pcm = _pad(pcm_bytes)
 
-    with tempfile.TemporaryDirectory(prefix="m5whisper_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="agmsg-talk_") as tmpdir:
         wav_path = Path(tmpdir) / "input.wav"
         out_base = Path(tmpdir) / "output"
 
@@ -81,7 +81,7 @@ def transcribe_via_server(
     _save_debug_wav(debug_wav_dir, pcm_bytes)
     padded_pcm = _pad(pcm_bytes)
 
-    with tempfile.TemporaryDirectory(prefix="m5whisper_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="agmsg-talk_") as tmpdir:
         wav_path = Path(tmpdir) / "input.wav"
         _write_wav(wav_path, padded_pcm)
 

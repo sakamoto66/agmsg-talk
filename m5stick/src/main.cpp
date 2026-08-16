@@ -87,7 +87,7 @@ extern "C" void app_main() {
     M5.Display.setTextColor(WHITE, BLACK);
     showStatus("Starting...");
 
-    NimBLEDevice::init("M5Whisper");
+    NimBLEDevice::init("agmsg-talk");
     // BLE HIDのinput reportはREAD_ENC/NOTIFYが暗号化されたリンクを要求するため、
     // ボンディング(ペアリング情報の保存)を有効にする。表示/入力デバイスが
     // 無い前提でJust Works(パスキー無し)のペアリングにする。
@@ -105,7 +105,7 @@ extern "C" void app_main() {
     g_hid->setBatteryLevel(100);
 
     NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
-    advertising->setName("M5Whisper");
+    advertising->setName("agmsg-talk");
     advertising->setAppearance(HID_GAMEPAD);
     advertising->addServiceUUID(g_hid->getHidService()->getUUID());
     advertising->enableScanResponse(true);
