@@ -9,6 +9,9 @@
     アプリに全く届かない
   - Ctrl+S: WindowsコンソールのXOFF(出力一時停止)と衝突し、2回目以降が
     無反応になる
+  - Ctrl+V: Windowsコンソールの「Enable Ctrl key shortcuts」設定により、
+    Ctrl+C(コピー)/Ctrl+V(貼り付け)だけはOS側のコンソールホストに
+    横取りされ、アプリには一切届かない(Ctrl+Sと同系統の問題)
   - Ctrl+数字: Windowsのコンソール入力層がそもそも検出する手段を持たず、
     常に無反応
   - Ctrl+Enter: prompt_toolkitのWindows用コードには専用の判別ロジックが
@@ -27,6 +30,9 @@
   入力欄タイトルに現在の送信先が表示される。
 - Ctrl+T: ログ表示⇔会話表示を切り替える(agmsgの送受信本文だけを
   「→ 宛先: 本文」「← 送信元: 本文」の形で表示するモード)。
+- Ctrl+B: VOICEVOX読み上げのON/OFFを切り替える(Ctrl+VはWindowsコンソールに
+  貼り付けとして横取りされるため使わない。config.voicevox.enabledがfalseで
+  そもそも読み上げ機能が無い場合は、その旨をログに出すだけで何もしない)。
 - Ctrl-C / Ctrl-Q: TUIを終了する
 """
 
@@ -48,9 +54,15 @@ MAX_LOG_LINES = 500
 
 
 class Tui:
-    def __init__(self, agent_map: dict, send_fn: SendFn):
+    def __init__(self, agent_map: dict, send_fn: SendFn, voice_state=None, voice_available: bool = False):
+        """voice_state: main.VoiceStateのインスタンス(.enabled属性を持つ)。
+        Noneの場合はCtrl+Bを無効扱いにする。voice_availableはVOICEVOX自体が
+        (configで)有効かどうか(モデル未ロードならCtrl+Bはログ警告のみ)。
+        """
         self._agent_map = agent_map
         self._send_fn = send_fn
+        self._voice_state = voice_state
+        self._voice_available = voice_available
         self._log_lines: list[str] = []
         self._conversation_lines: list[str] = []
         self._view_mode = "log"  # "log" or "conversation"
@@ -75,6 +87,10 @@ class Tui:
         @kb.add("c-t")
         def _(_event):
             self._toggle_view()
+
+        @kb.add("c-b")
+        def _(_event):
+            self._toggle_voice()
 
         @kb.add("c-c")
         @kb.add("c-q")
@@ -114,13 +130,31 @@ class Tui:
     def _agent_name(self, agent_id: int) -> str:
         return self._agent_map.get(agent_id) or self._agent_map.get(str(agent_id)) or f"agent_id={agent_id}"
 
+    def _voice_status_text(self) -> str:
+        if not self._voice_available:
+            return "音声機能なし"
+        return "音声ON" if self._voice_state.enabled else "音声OFF"
+
     def _input_frame_title(self) -> str:
         target_name = self._agent_name(self._current_target)
-        return f"入力 (送信先: {target_name} / Tab:切替 / Enter:送信 / Ctrl+T:表示切替 / Ctrl-C:終了)"
+        return (
+            f"入力 (送信先: {target_name} / Tab:切替 / Enter:送信 / "
+            f"Ctrl+T:表示切替 / Ctrl+B:{self._voice_status_text()} / Ctrl-C:終了)"
+        )
 
     def _cycle_target(self) -> None:
         index = self._target_ids.index(self._current_target)
         self._current_target = self._target_ids[(index + 1) % len(self._target_ids)]
+        self._input_frame.title = self._input_frame_title()
+        if self.app.is_running:
+            self.app.invalidate()
+
+    def _toggle_voice(self) -> None:
+        if not self._voice_available:
+            self.append_line("[音声] VOICEVOXが無効なため切り替えられません(config.yamlのvoicevox.enabledを確認)")
+            return
+        self._voice_state.enabled = not self._voice_state.enabled
+        self.append_line(f"[音声] 読み上げを{'ON' if self._voice_state.enabled else 'OFF'}にしました")
         self._input_frame.title = self._input_frame_title()
         if self.app.is_running:
             self.app.invalidate()

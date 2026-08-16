@@ -2,8 +2,9 @@
 指定エージェント（claude/cody）へ送信するメインスクリプト。
 
 使い方:
-    python main.py --config config.yaml             # コンソールログのみ(既定)
-    python main.py --config config.yaml --tui       # TUIを使う
+    python main.py --config config.yaml               # コンソールログのみ(既定)
+    python main.py --config config.yaml --tui          # TUIを使う
+    python main.py --config config.yaml --no-voice     # VOICEVOX読み上げをミュートして起動
 """
 
 import argparse
@@ -51,8 +52,22 @@ def make_transcribe_fn(whisper_cfg: dict, server_manager: WhisperServerManager |
     return transcribe_fn
 
 
+class VoiceState:
+    """読み上げのON/OFF状態。main_async/tts_worker/Tuiで単一のasyncioイベント
+    ループ内で共有するだけなので、ロック等は不要。
+    """
+
+    def __init__(self, enabled: bool) -> None:
+        self.enabled = enabled
+
+
 def make_voicevox_tts(voicevox_cfg: dict) -> VoicevoxTts | None:
-    """config['voicevox'].enabledがtrueならVoicevoxTtsを生成する(モデルロードを含む重い処理)。"""
+    """config['voicevox'].enabledがtrueならVoicevoxTtsを生成する(モデルロードを含む重い処理)。
+
+    起動オプションやTUIでの読み上げON/OFF切替後にモデル再ロードなしで即座に
+    再開できるよう、config.voicevox.enabledがtrueである限り--no-voice指定時も
+    モデル自体はロードする(ミュートはVoiceState側で行う)。
+    """
     if not voicevox_cfg.get("enabled"):
         return None
     return VoicevoxTts(
@@ -62,10 +77,16 @@ def make_voicevox_tts(voicevox_cfg: dict) -> VoicevoxTts | None:
     )
 
 
-async def tts_worker(queue: "asyncio.Queue[str]", tts: VoicevoxTts) -> None:
-    """読み上げキューを直列に処理する(同時再生を避けるため1件ずつ処理)。"""
+async def tts_worker(queue: "asyncio.Queue[str]", tts: VoicevoxTts, voice_state: VoiceState) -> None:
+    """読み上げキューを直列に処理する(同時再生を避けるため1件ずつ処理)。
+
+    voice_state.enabledがFalseの間は、キューに積まれたテキストを読み上げずに
+    捨てる(ミュート解除後に溜まった分がまとめて再生されるのを防ぐ)。
+    """
     while True:
         text = await queue.get()
+        if not voice_state.enabled:
+            continue
         try:
             await asyncio.to_thread(tts.speak, text)
         except Exception:
@@ -204,7 +225,7 @@ async def poll_inbox_loop(
         await asyncio.sleep(interval)
 
 
-async def main_async(config_path: str, use_tui: bool = True) -> None:
+async def main_async(config_path: str, use_tui: bool = True, voice_enabled: bool = True) -> None:
     config = load_config(config_path)
     whisper_cfg = config["whisper"]
     agmsg_cfg = config["agmsg"]
@@ -244,12 +265,15 @@ async def main_async(config_path: str, use_tui: bool = True) -> None:
     voicevox_cfg = config.get("voicevox", {})
     tts: VoicevoxTts | None = await asyncio.to_thread(make_voicevox_tts, voicevox_cfg)
     speak_queue: "asyncio.Queue[str] | None" = asyncio.Queue() if tts is not None else None
+    voice_state = VoiceState(enabled=voice_enabled)
 
     tui: Tui | None = None
     if use_tui:
         tui = Tui(
             agmsg_cfg.get("agent_map", {}),
             send_fn=lambda agent_id, text: send_to_agent(agmsg_cfg, agent_id, text),
+            voice_state=voice_state,
+            voice_available=tts is not None,
         )
         root_logger = logging.getLogger()
         for handler in list(root_logger.handlers):
@@ -275,7 +299,7 @@ async def main_async(config_path: str, use_tui: bool = True) -> None:
     if agmsg_cfg.get("team"):
         tasks.append(asyncio.create_task(poll_inbox_loop(agmsg_cfg, speak_queue, on_received=on_received)))
     if tts is not None:
-        tasks.append(asyncio.create_task(tts_worker(speak_queue, tts)))
+        tasks.append(asyncio.create_task(tts_worker(speak_queue, tts, voice_state)))
     if tui is not None:
         tasks.append(asyncio.create_task(tui.run()))
 
@@ -304,6 +328,11 @@ def main() -> None:
     parser.add_argument(
         "--tui", action="store_true", help="TUIを使う(既定はコンソールログのみで動作)"
     )
+    parser.add_argument(
+        "--no-voice",
+        action="store_true",
+        help="起動時にVOICEVOX読み上げをミュートする(TUI利用時はCtrl+Bでいつでも切替可能)",
+    )
     args = parser.parse_args()
 
     if args.tui:
@@ -312,7 +341,7 @@ def main() -> None:
         logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
     try:
-        asyncio.run(main_async(args.config, use_tui=args.tui))
+        asyncio.run(main_async(args.config, use_tui=args.tui, voice_enabled=not args.no_voice))
     except KeyboardInterrupt:
         logging.getLogger(__name__).info("Ctrl-Cを受信したため終了します")
 

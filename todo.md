@@ -58,3 +58,8 @@
     (TextArea標準のaccept_handlerを使用)する方式に変更
   - pc/agmsg_client.py: team.shを呼ぶlist_team_agents()を追加し、pc/main.pyの起動時に
     agent_mapの宛先がteamに実在するか検証してwarningを出すvalidate_agent_map()を追加
+- [x] 起動オプションとTUIでVOICEVOX読み上げのON/OFFを切り替えられるようにしてほしい
+  - pc/main.py: `--no-voice`起動オプション(config.voicevox.enabledがtrueでもミュートして起動)を追加。
+    VoiceStateクラスで状態を共有し、tts_worker()はミュート中に溜まった分を再生せず捨てる
+  - pc/tui.py: Ctrl+Bで読み上げON/OFFを切替(Ctrl+VはWindowsコンソールの「Enable Ctrl key
+    shortcuts」設定で貼り付けとして横取りされるため使わない)。入力欄タイトルに現在の状態を表示
