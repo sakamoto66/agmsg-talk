@@ -27,11 +27,9 @@ def _resolve_bash() -> str:
     return "bash"
 
 
-def send(send_script: str, team: str, from_agent: str, to_agent: str, message: str, force: bool = False) -> bool:
+def send(send_script: str, team: str, from_agent: str, to_agent: str, message: str) -> bool:
     """agmsgのsend.shをsubprocessで実行する。shell=Trueは使わず引数リストで渡す。"""
     args = [_resolve_bash(), send_script, team, from_agent, to_agent, message]
-    if force:
-        args.append("--force")
     result = subprocess.run(
         args,
         capture_output=True,
@@ -41,6 +39,27 @@ def send(send_script: str, team: str, from_agent: str, to_agent: str, message: s
     if result.returncode != 0:
         logger.error("agmsg send failed (exit %d): %s", result.returncode, result.stderr.strip())
         return False
+    return True
+
+
+def register(send_script: str, team: str, agent: str, agent_type: str, project_path: str) -> bool:
+    """agmsgのjoin.shを呼び出し、agentをteamの正式メンバーとして登録する(冪等)。
+
+    send.shと同じディレクトリにあるjoin.shを使う。
+    """
+    send_script_path = os.path.expanduser(send_script).replace("\\", "/")
+    join_script = os.path.join(os.path.dirname(send_script_path), "join.sh").replace("\\", "/")
+
+    result = subprocess.run(
+        [_resolve_bash(), join_script, team, agent, agent_type, project_path],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if result.returncode != 0:
+        logger.error("agmsg join failed (exit %d): %s", result.returncode, result.stderr.strip())
+        return False
+    logger.info("agmsg join: %s", result.stdout.strip())
     return True
 
 

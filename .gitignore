@@ -2,6 +2,7 @@
 m5stick/managed_components/
 pc/config.yaml
 pc/debug_wavs/
+voicevox/
 __pycache__
 .serena
 .claude/settings.local.json

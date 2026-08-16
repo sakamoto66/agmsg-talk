@@ -13,15 +13,28 @@ whisper:
   language: "ja"
 
 agmsg:
-  # agmsgインストール後、実際のパス/チーム名/送信元エージェント名に置き換えること。
-  # team もしくは from_agent が空の場合、agmsgへの送信はスキップされコンソールに警告のみ出力する。
+  # agmsgインストール後、実際のパス/チーム名に置き換えること。
+  # teamが空の場合、agmsgへの送信はスキップされコンソールに警告のみ出力する。
   send_script: "~/.agents/skills/agmsg/scripts/send.sh"
   team: ""
+  # 省略した場合は"voice"になる。起動時にagmsgチームへtype=agmsg-appとして自動登録される。
   from_agent: ""
-  # team未登録のエージェントとして送信する場合はtrue (agmsg send.shの--forceに対応)
-  force: false
+  # 送信するテキストの先頭に付与する固定文章。空文字なら付与しない。
+  message_prefix: "(これは音声入力したものです。必ずagmsgで返信してください) "
   # from_agent宛の受信メッセージをポーリングする間隔(秒)。TUIログに表示される。
   poll_interval: 3
   agent_map:
     1: "claude" # M5StickS3 BtnA
     2: "cody"   # M5StickS3 BtnB
+
+voicevox:
+  # trueにすると、agmsgで受信したメッセージをVOICEVOX COREで読み上げる。
+  enabled: false
+  # voicevox/download.exeでダウンロードした voicevox_core ディレクトリへのパス
+  # (main.pyの起動時カレントディレクトリ、つまりリポジトリルート基準)。
+  core_dir: "voicevox/voicevox_core"
+  # 話者スタイルID。voicevox_core/models/README.txtの対応表を参照。
+  # 3 = ずんだもん(ノーマル)
+  style_id: 3
+  # style_idに対応するVVMファイル名(同じくREADME.txtの対応表を参照)。
+  vvm_file: "0.vvm"

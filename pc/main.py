@@ -28,9 +28,12 @@ import agmsg_client
 import transcribe
 from ble_receiver import BleReceiver
 from tui import Tui, TuiLogHandler
+from voicevox_tts import VoicevoxTts
 from whisper_server import WhisperServerManager
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_FROM_AGENT = "voice"
 
 
 def load_config(path: str) -> dict:
@@ -55,24 +58,46 @@ def make_transcribe_fn(whisper_cfg: dict, server_manager: WhisperServerManager |
     return transcribe_fn
 
 
+def make_voicevox_tts(voicevox_cfg: dict) -> VoicevoxTts | None:
+    """config['voicevox'].enabledがtrueならVoicevoxTtsを生成する(モデルロードを含む重い処理)。"""
+    if not voicevox_cfg.get("enabled"):
+        return None
+    return VoicevoxTts(
+        voicevox_cfg["core_dir"],
+        voicevox_cfg.get("style_id", 3),
+        voicevox_cfg.get("vvm_file", "0.vvm"),
+    )
+
+
+async def tts_worker(queue: "asyncio.Queue[str]", tts: VoicevoxTts) -> None:
+    """読み上げキューを直列に処理する(同時再生を避けるため1件ずつ処理)。"""
+    while True:
+        text = await queue.get()
+        try:
+            await asyncio.to_thread(tts.speak, text)
+        except Exception:
+            logger.exception("VOICEVOX speech failed")
+
+
 async def send_to_agent(agmsg_cfg: dict, agent_id: int, text: str) -> bool:
     """文字起こし/手動入力テキストを、agent_id に対応するagmsgエージェントへ送信する。"""
     agent_map = agmsg_cfg.get("agent_map", {})
     send_script = os.path.expanduser(agmsg_cfg.get("send_script", "")).replace("\\", "/")
     team = agmsg_cfg.get("team", "")
-    from_agent = agmsg_cfg.get("from_agent", "")
-    force = agmsg_cfg.get("force", False)
+    from_agent = agmsg_cfg.get("from_agent") or DEFAULT_FROM_AGENT
+    prefix = agmsg_cfg.get("message_prefix", "")
 
     to_agent = agent_map.get(agent_id) or agent_map.get(str(agent_id))
     if to_agent is None:
         logger.warning("No agent mapped for agent_id=%s, skipping agmsg send", agent_id)
         return False
 
-    if not team or not from_agent:
-        logger.warning("agmsg team/from_agent not configured, skipping send")
+    if not team:
+        logger.warning("agmsg team not configured, skipping send")
         return False
 
-    ok = await asyncio.to_thread(agmsg_client.send, send_script, team, from_agent, to_agent, text, force)
+    body = f"{prefix}{text}" if prefix else text
+    ok = await asyncio.to_thread(agmsg_client.send, send_script, team, from_agent, to_agent, body)
     if ok:
         logger.info("Sent to agmsg agent %r", to_agent)
     return ok
@@ -99,14 +124,33 @@ async def process_messages(
         await send_to_agent(agmsg_cfg, agent_id, text)
 
 
-async def poll_inbox_loop(agmsg_cfg: dict) -> None:
-    """agmsgの受信メッセージを定期ポーリングし、ログ(TUI)へ表示する。
+async def register_agent(agmsg_cfg: dict) -> None:
+    """起動時にfrom_agentをagmsgチームの正式メンバーとして登録する(冪等)。
 
-    呼び出し元でteam/from_agentが設定済みであることを確認してから起動すること。
+    このアプリは自前で送受信UI(TUI)を持つため、type=agmsg-appとして登録する
+    (spawnやmonitor配信の対象外という位置付け)。呼び出し元でteamが
+    設定済みであることを確認してから呼ぶこと。
     """
     send_script = agmsg_cfg.get("send_script", "")
     team = agmsg_cfg["team"]
-    from_agent = agmsg_cfg["from_agent"]
+    from_agent = agmsg_cfg.get("from_agent") or DEFAULT_FROM_AGENT
+    # main.pyはpc/配下にあるため、プロジェクトルート(リポジトリ直下)を渡す。
+    project_path = str(Path(__file__).resolve().parent.parent).replace("\\", "/")
+
+    ok = await asyncio.to_thread(agmsg_client.register, send_script, team, from_agent, "agmsg-app", project_path)
+    if not ok:
+        logger.warning("agmsg agent registration failed (team=%s, agent=%s)", team, from_agent)
+
+
+async def poll_inbox_loop(agmsg_cfg: dict, speak_queue: "asyncio.Queue[str] | None" = None) -> None:
+    """agmsgの受信メッセージを定期ポーリングし、ログ(TUI)へ表示する。
+
+    speak_queueが指定されていれば、受信本文を読み上げキューへ積む。
+    呼び出し元でteamが設定済みであることを確認してから起動すること。
+    """
+    send_script = agmsg_cfg.get("send_script", "")
+    team = agmsg_cfg["team"]
+    from_agent = agmsg_cfg.get("from_agent") or DEFAULT_FROM_AGENT
     interval = agmsg_cfg.get("poll_interval", 3)
 
     while True:
@@ -118,6 +162,8 @@ async def poll_inbox_loop(agmsg_cfg: dict) -> None:
 
         for _ts, from_name, body in messages:
             logger.info("[受信 %s] %s", from_name, body)
+            if speak_queue is not None:
+                speak_queue.put_nowait(body)
 
         await asyncio.sleep(interval)
 
@@ -142,6 +188,10 @@ async def main_async(config_path: str, use_tui: bool = True) -> None:
 
     transcribe_fn = make_transcribe_fn(whisper_cfg, server_manager)
 
+    voicevox_cfg = config.get("voicevox", {})
+    tts: VoicevoxTts | None = await asyncio.to_thread(make_voicevox_tts, voicevox_cfg)
+    speak_queue: "asyncio.Queue[str] | None" = asyncio.Queue() if tts is not None else None
+
     tui: Tui | None = None
     if use_tui:
         tui = Tui(
@@ -156,12 +206,17 @@ async def main_async(config_path: str, use_tui: bool = True) -> None:
         root_logger.addHandler(tui_handler)
         tui.set_status(f"BLE待受中: {config['ble_device_name']}")
 
+    if agmsg_cfg.get("team"):
+        await register_agent(agmsg_cfg)
+
     tasks = [
         asyncio.create_task(receiver.run()),
         asyncio.create_task(process_messages(queue, agmsg_cfg, transcribe_fn)),
     ]
-    if agmsg_cfg.get("team") and agmsg_cfg.get("from_agent"):
-        tasks.append(asyncio.create_task(poll_inbox_loop(agmsg_cfg)))
+    if agmsg_cfg.get("team"):
+        tasks.append(asyncio.create_task(poll_inbox_loop(agmsg_cfg, speak_queue)))
+    if tts is not None:
+        tasks.append(asyncio.create_task(tts_worker(speak_queue, tts)))
     if tui is not None:
         tasks.append(asyncio.create_task(tui.run()))
 
