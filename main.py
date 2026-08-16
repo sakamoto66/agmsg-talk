@@ -53,9 +53,14 @@ class VoiceState:
 
 
 class TtsEngine(Protocol):
-    """TTSエンジンに共通の最小インターフェース(speak以外は使わない)。"""
+    """TTSエンジンに共通の最小インターフェース(speak以外は使わない)。
 
-    def speak(self, text: str) -> None: ...
+    from_agentは受信メッセージの送信元エージェント名(手動送信等で不明な場合はNone)。
+    エージェント別に声を変える/読み上げを止めるかどうかはエンジン実装側の
+    責務とする(config.yamlの各エンジンのトップレベルセクションで設定する)。
+    """
+
+    def speak(self, text: str, from_agent: "str | None" = None) -> None: ...
 
 
 def make_tts_engine(config: dict) -> TtsEngine | None:
@@ -78,23 +83,26 @@ def make_tts_engine(config: dict) -> TtsEngine | None:
             voicevox_cfg["core_dir"],
             voicevox_cfg.get("style_id", 3),
             voicevox_cfg.get("vvm_file", "0.vvm"),
+            voicevox_cfg.get("agents"),
         )
 
     raise ValueError(f"Unknown tts.engine: {engine!r}")
 
 
-async def tts_worker(queue: "asyncio.Queue[str]", tts: "TtsEngine", voice_state: VoiceState) -> None:
+async def tts_worker(
+    queue: "asyncio.Queue[tuple[str | None, str]]", tts: "TtsEngine", voice_state: VoiceState
+) -> None:
     """読み上げキューを直列に処理する(同時再生を避けるため1件ずつ処理)。
 
     voice_state.enabledがFalseの間は、キューに積まれたテキストを読み上げずに
     捨てる(ミュート解除後に溜まった分がまとめて再生されるのを防ぐ)。
     """
     while True:
-        text = await queue.get()
+        from_agent, text = await queue.get()
         if not voice_state.enabled:
             continue
         try:
-            await asyncio.to_thread(tts.speak, text)
+            await asyncio.to_thread(tts.speak, text, from_agent)
         except Exception:
             logger.exception("TTS speech failed")
 
@@ -104,13 +112,18 @@ async def send_to_agent(
 ) -> bool:
     """文字起こし/手動入力テキストを、to_agent(agmsg.agentsのキー)へ送信する。
 
+    接頭辞(message_prefix)はagmsg.agents[to_agent].message_prefixが設定されて
+    いればそれを優先し、無ければagmsg.message_prefix(既定)を使う。前者に
+    falseを明示すると、既定が設定済みでもto_agent宛には接頭辞を付けない。
+
     on_sent が指定されていれば、送信成功時に on_sent(to_agent, body) を呼ぶ
     (TUIの会話表示への転記用)。
     """
     send_script = os.path.expanduser(agmsg_cfg.get("send_script", "")).replace("\\", "/")
     team = agmsg_cfg.get("team", "")
     from_agent = agmsg_cfg.get("from_agent") or DEFAULT_FROM_AGENT
-    prefix = agmsg_cfg.get("message_prefix", "")
+    agent_cfg = agmsg_cfg.get("agents", {}).get(to_agent) or {}
+    prefix = agent_cfg.get("message_prefix", agmsg_cfg.get("message_prefix", ""))
 
     if not team:
         logger.warning("agmsg team not configured, skipping send")
@@ -194,11 +207,12 @@ async def validate_agents(agmsg_cfg: dict) -> None:
 
 
 async def poll_inbox_loop(
-    agmsg_cfg: dict, speak_queue: "asyncio.Queue[str] | None" = None, on_received=None
+    agmsg_cfg: dict, speak_queue: "asyncio.Queue[tuple[str, str]] | None" = None, on_received=None
 ) -> None:
     """agmsgの受信メッセージを定期ポーリングし、ログ(TUI)へ表示する。
 
-    speak_queueが指定されていれば、受信本文を読み上げキューへ積む。
+    speak_queueが指定されていれば、(送信元, 受信本文)を読み上げキューへ積む
+    (送信元によってtts側が声を変える/読み上げをスキップできるようにするため)。
     on_receivedが指定されていれば、on_received(from_name, body)を呼ぶ
     (TUIの会話表示への転記用)。
     呼び出し元でteamが設定済みであることを確認してから起動すること。
@@ -220,7 +234,7 @@ async def poll_inbox_loop(
             if on_received is not None:
                 on_received(from_name, body)
             if speak_queue is not None:
-                speak_queue.put_nowait(body)
+                speak_queue.put_nowait((from_name, body))
 
         await asyncio.sleep(interval)
 
@@ -253,7 +267,7 @@ async def main_async(config_path: str, use_tui: bool = True, voice_enabled: bool
     transcribe_fn = make_transcribe_fn(whisper_cfg)
 
     tts: TtsEngine | None = await asyncio.to_thread(make_tts_engine, config)
-    speak_queue: "asyncio.Queue[str] | None" = asyncio.Queue() if tts is not None else None
+    speak_queue: "asyncio.Queue[tuple[str, str]] | None" = asyncio.Queue() if tts is not None else None
     voice_state = VoiceState(enabled=voice_enabled)
 
     tui: Tui | None = None

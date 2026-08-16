@@ -126,5 +126,7 @@ Windowsの「Bluetoothデバイスの追加」でペアリングしておくこ�
    に従い`download.exe`を取得し、`voicevox_core`一式をダウンロードする(CUDA版を使う場合は
    `./download --devices cuda`)
 2. `config.yaml`の`voicevox.core_dir`にダウンロード先を、`style_id`/`vvm_file`に使いたい話者を設定する
+   (`voicevox.agents.<エージェント名>`で送信元エージェント別に話者を上書きしたり、`false`で
+   そのエージェントからの受信メッセージだけ読み上げを止めることもできる)
 3. CUDA版でcuDNNが`zlibwapi.dll`を要求してクラッシュする場合は、`voicevox_core/additional_libraries/`に
    `zlibwapi.dll`を追加で配置する

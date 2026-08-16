@@ -30,7 +30,7 @@ agmsg:
   team: ""
   # 省略した場合は"voice"になる。起動時にagmsgチームへtype=agmsg-appとして自動登録される。
   from_agent: ""
-  # 送信するテキストの先頭に付与する固定文章。空文字なら付与しない。
+  # 送信するテキストの先頭に付与する固定文章(既定)。空文字なら付与しない。
   message_prefix: "(これは音声入力したものです。必ずagmsgで返信してください) "
   # from_agent宛の受信メッセージをポーリングする間隔(秒)。TUIログに表示される。
   poll_interval: 3
@@ -38,11 +38,14 @@ agmsg:
   # あればwarningを出す(タイポ検知)。gamepadを指定するとHIDゲームパッド(USB/BLE接続)の
   # そのビット位置(0始まり)のボタンで録音start/stopできる(使わない場合は省略可。BLE接続の
   # 場合は事前にWindowsの「Bluetoothデバイスの追加」でペアリングしておくこと)。
+  # message_prefixを指定するとこのエージェント宛のみ上のmessage_prefix(既定)を
+  # 上書きする。falseを指定するとこのエージェント宛には接頭辞を付けない(明示的にOFF)。
   agents:
     claude:
       gamepad: 0
     cody:
       gamepad: 1
+      # message_prefix: false
 
 # 対象のキーを押している間録音し、離すとagmsg.agentsへ送信する機能。
 # 対象キーの入力は他アプリ/OSへは渡らない(下流にフォールスルーしない)。Windows専用。
@@ -79,3 +82,11 @@ voicevox:
   style_id: 3
   # style_idに対応するVVMファイル名(同じくREADME.txtの対応表を参照)。
   vvm_file: "0.vvm"
+  # 受信メッセージの送信元エージェント別に読み上げ音声を変えたい場合に設定する
+  # (未指定のエージェントは上のstyle_id/vvm_fileで読み上げる)。falseを指定すると
+  # そのエージェントからの受信メッセージは読み上げない(明示的にOFF)。
+  # agents:
+  #   cody:
+  #     style_id: 8
+  #     vvm_file: "1.vvm"
+  #   claude: false
