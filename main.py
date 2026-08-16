@@ -16,10 +16,9 @@ import sys
 from pathlib import Path
 from typing import Protocol
 
-import yaml
-
 import agmsg_client
 import transcribe
+from config_loader import load_config
 from gamepad_receiver import GamepadReceiver
 from recording_controller import RecordingController
 from tui import Tui, TuiLogHandler
@@ -27,11 +26,6 @@ from tui import Tui, TuiLogHandler
 logger = logging.getLogger(__name__)
 
 DEFAULT_FROM_AGENT = "voice"
-
-
-def load_config(path: str) -> dict:
-    with open(path, "r", encoding="utf-8") as f:
-        return yaml.safe_load(f)
 
 
 def make_transcribe_fn(whisper_cfg: dict):

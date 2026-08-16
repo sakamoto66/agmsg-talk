@@ -4,5 +4,6 @@ openai>=1.0
 requests>=2.31
 prompt_toolkit>=3.0
 numpy>=1.26
+python-dotenv>=1.0
 # voicevox_coreはPyPI非公開のためGitHub Releasesから直接インストールする。
 # 例: pip install https://github.com/VOICEVOX/voicevox_core/releases/download/0.17.0/voicevox_core-0.17.0-cp310-abi3-win_amd64.whl

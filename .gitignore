@@ -1,4 +1,5 @@
 config.yaml
+.env
 debug_wavs/
 voicevox/
 __pycache__

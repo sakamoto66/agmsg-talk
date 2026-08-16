@@ -23,7 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/sakamoto66/agmsg-talk/main/install.
 完了後:
 
 1. `~/agmsg-talk/config.yaml`を開き、`agmsg.team`/`agmsg.agent_map`を自分のagmsgチーム・エージェント名に書き換える
-2. 文字起こし先を`whisper`セクションに設定する([whisper設定](#whisper設定)を参照。既定はOpenAI公式APIで`whisper.apikey`の設定が必要)
+2. 文字起こし先を`whisper`セクションに設定する([whisper設定](#whisper設定)を参照。既定はOpenAI公式APIで、`~/agmsg-talk/.env`に`OPENAI_API_KEY`の設定が必要)
 3. `cd ~/agmsg-talk && ./run.sh` で起動する
 
 既定の入力方式はキーボードフック(テンキーのnumpad1/numpad2キーを押している間録音)。専用ハードウェア無しでこれだけで使い始められる。HIDゲームパッドを使いたい場合は[オプション](#オプション-ゲームパッドを使う場合)を参照。
@@ -40,6 +40,20 @@ python main.py --config config.yaml
 ```
 
 `config.yaml`は`config.example.yaml`をコピーして作成する。文字起こし先(OpenAI公式API/OpenAI互換API/whisper.cpp server)は各自用意し、`whisper`セクションに設定すること。
+
+## 環境変数(.env)によるAPIキー等の設定
+
+`config.yaml`内の任意の文字列値は`${VAR_NAME}`または`${VAR_NAME:-default}`の形式で環境変数を参照できる(未設定かつdefaultも無い場合は起動時にエラーになる)。`.env.example`をコピーして`.env`を作成すると、プロジェクトルート直下の`.env`が自動で読み込まれる(既存の環境変数は上書きしない)。APIキーなどの秘匿情報を`config.yaml`に直書きしたくない場合に使う。
+
+```bash
+cp .env.example .env
+# .envを開いてOPENAI_API_KEY=sk-...を設定する
+```
+
+```yaml
+whisper:
+  apikey: "${OPENAI_API_KEY}"
+```
 
 ## whisper設定
 

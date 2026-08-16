@@ -1,3 +1,8 @@
+# 任意の文字列値で ${VAR_NAME} または ${VAR_NAME:-default} の形式を使うと、
+# 環境変数(プロジェクトルートの.envファイルがあれば自動で読み込まれる。
+# .env.exampleを参照)で値を差し替えられる。APIキー等の秘匿情報を
+# config.yamlに直書きしたくない場合に使う。
+
 # HIDゲームパッド(USB/BLE接続)からの入力を使う場合の設定。使わない場合は空のままでよい
 # (button_mapが空ならgamepad_receiverは何もしない)。BLE接続の場合は事前にWindowsの
 # 「Bluetoothデバイスの追加」でペアリングしておくこと。
@@ -18,8 +23,9 @@ whisper:
   # api_style="openai"の場合のみ使用するモデル名。
   model: "whisper-1"
   # 認証が必要な場合のAPIキー。不要なら空文字のままでよい
-  # (api_style="whispercpp"は通常未使用)。
-  apikey: ""
+  # (api_style="whispercpp"は通常未使用)。値には${VAR_NAME}または
+  # ${VAR_NAME:-default}の形式で環境変数(.envファイル可)を参照できる。
+  apikey: "${OPENAI_API_KEY:-}"
   language: "ja"
   # 送受信した音声を保存するディレクトリ。空文字なら保存しない。
   debug_wav_dir: "debug_wavs"
