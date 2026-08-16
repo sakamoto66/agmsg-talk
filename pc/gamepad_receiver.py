@@ -1,14 +1,14 @@
 """M5Stick-S3からBLE HID(ゲームパッド)経由でボタンのpress/releaseを受信し、
 PCマイクで録音するモジュール。
 
-M5Stick側(m5stick/src/main.cpp)はNimBLEHIDDeviceでBLE HID over GATTの
+M5Stick側(別リポジトリ ../m5stick-gamepad/src/main.cpp)はNimBLEHIDDeviceでBLE HID over GATTの
 ゲームパッドとして実装している(事前にWindowsの「Bluetoothデバイスの追加」で
 ペアリングが必要)。pygame(SDL2)はこのデバイスをどのバックエンド
 (DirectInput/RAWINPUT/WGI/HIDAPI)でも検出できなかった(Windowsのjoy.cplには
 表示されボタンも反応するのに)ため、Raw Input API(RegisterRawInputDevices)で
 HIDレポートを直接受信する。実機で確認したレポート形式は
 [reportId(1byte)=0x01, buttonBitmask(1byte)] で、bit0=BtnA, bit1=BtnB
-(m5stick/src/main.cppのHIDレポート記述子と対応)。
+(別リポジトリ ../m5stick-gamepad/src/main.cppのHIDレポート記述子と対応)。
 
 実際の音声録音はRecordingController(PC側のマイク)で行う。押している間録音、
 離したら録音終了しPCMバイト列をキューへ積む(BLE版のBtnA/BtnBと同じ流れ)。

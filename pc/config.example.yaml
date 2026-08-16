@@ -4,7 +4,7 @@
 # DirectInput/RAWINPUT/WGI/HIDAPIのどのバックエンドでもこのデバイスを検出
 # できなかった)、対象デバイスを絞る設定は無い。
 gamepad:
-  # ボタンのビット位置(0始まり。m5stick/src/main.cppのHIDレポート記述子と対応) -> agent_id
+  # ボタンのビット位置(0始まり。別リポジトリ ../m5stick-gamepad/src/main.cppのHIDレポート記述子と対応) -> agent_id
   button_map:
     0: 1 # M5StickS3 BtnA(bit0) -> agent_map[1]宛
     1: 2 # M5StickS3 BtnB(bit1) -> agent_map[2]宛
