@@ -25,7 +25,7 @@ from tui import Tui, TuiLogHandler
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_FROM_AGENT = "voice"
+DEFAULT_FROM_AGENT = "agmsg-talk"
 
 
 def make_transcribe_fn(whisper_cfg: dict):

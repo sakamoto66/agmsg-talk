@@ -28,7 +28,7 @@ agmsg:
   # teamが空の場合、agmsgへの送信はスキップされコンソールに警告のみ出力する。
   send_script: "~/.agents/skills/agmsg/scripts/send.sh"
   team: ""
-  # 省略した場合は"voice"になる。起動時にagmsgチームへtype=agmsg-appとして自動登録される。
+  # 省略した場合は"agmsg-talk"になる。起動時にagmsgチームへtype=agmsg-appとして自動登録される。
   from_agent: ""
   # 送信するテキストの先頭に付与する固定文章(既定)。空文字なら付与しない。
   message_prefix: "(これは音声入力したものです。必ずagmsgで返信してください) "
