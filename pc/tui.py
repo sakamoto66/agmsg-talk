@@ -1,13 +1,32 @@
 """prompt_toolkitベースのTUI。
 
-- ログ欄: BLE接続状況・文字起こし結果・agmsg送信結果を表示する
-  (logging.Handlerとして接続され、標準のlogger.info/warning等がそのまま流れ込む)
-- 入力欄: キーボードからテキストを直接入力できる
-- Alt+1/Alt+2キー (推奨): 入力欄の内容を、それぞれconfigのagent_map[1]/agent_map[2]宛に
-  agmsg送信する(BLEのBtnA/BtnBと同じ宛先)
-- F1/F2キー: Alt+1/Alt+2と同じ動作。ただしVSCodeの統合ターミナルでは
-  F1(コマンドパレット)等がターミナルへ届く前に横取りされるため、
-  その場合はAlt+1/Alt+2を使うこと。
+キー操作方針についての経緯: 当初Alt+1/Alt+2/F1/F2等の「直感的な」キーを
+送信先ごとに割り当てていたが、実機で以下がことごとく環境依存で機能しないことが
+判明した。
+  - Alt+数字: 右Altキーで押すとprompt_toolkitが修飾キーとして認識しない
+    (左Altのみ対応の仕様。AltGr誤爆防止のため意図的)
+  - F1/F2/F3: ノートPCのFnロック設定次第でメディアキー等に奪われ、
+    アプリに全く届かない
+  - Ctrl+S: WindowsコンソールのXOFF(出力一時停止)と衝突し、2回目以降が
+    無反応になる
+  - Ctrl+数字: Windowsのコンソール入力層がそもそも検出する手段を持たず、
+    常に無反応
+  - Ctrl+Enter: prompt_toolkitのWindows用コードには専用の判別ロジックが
+    あるはずだが、実機では効かなかった(環境によりCtrl押下中のEnterが
+    通常のEnterと区別できないらしい)
+自作の修飾キー判定に頼るのをやめ、代わりにprompt_toolkit自身が内部で
+処理する標準機能(TextAreaのaccept_handler、単純なTabキー)だけを使う
+方式に変えた。これなら自前のキー判定コードを経由しないため、Windows側の
+挙動差異に振り回されない。
+
+- 入力欄: キーボードからテキストを直接入力できる(1行、複数行メッセージ機能は廃止)。
+- Enter: 入力欄の内容を、現在選択中の送信先へagmsg送信する
+  (TextAreaのaccept_handler機能。Enterキーの処理自体はprompt_toolkit本体が
+  行うため、修飾キー判定のような環境依存の不具合が起きない)。
+- Tab: 送信先を選ぶ(現在の候補: config.agmsg.agent_mapの1↔2)。
+  入力欄タイトルに現在の送信先が表示される。
+- Ctrl+T: ログ表示⇔会話表示を切り替える(agmsgの送受信本文だけを
+  「→ 宛先: 本文」「← 送信元: 本文」の形で表示するモード)。
 - Ctrl-C / Ctrl-Q: TUIを終了する
 """
 
@@ -33,26 +52,29 @@ class Tui:
         self._agent_map = agent_map
         self._send_fn = send_fn
         self._log_lines: list[str] = []
+        self._conversation_lines: list[str] = []
+        self._view_mode = "log"  # "log" or "conversation"
+        self._target_ids = sorted(int(k) for k in self._agent_map.keys()) or [1]
+        self._current_target = self._target_ids[0]
         self._status = "起動中..."
 
         self._log_buffer = Buffer(read_only=True)
-        self._input_area = TextArea(height=3, multiline=True, wrap_lines=True, prompt="> ")
+        self._input_area = TextArea(
+            height=3, multiline=False, wrap_lines=True, prompt="> ", accept_handler=self._on_accept
+        )
 
         kb = KeyBindings()
 
-        # Alt+1/Alt+2が推奨: 端末はAlt+キーをESC+キーの2バイトとして送ってくるため、
-        # prompt_toolkit上では("escape", "1")のような2ステップのバインドになる。
-        # F1/F2はVSCode統合ターミナル等でホストアプリ側に横取りされ届かないことが
-        # あるため、フォールバックとして残す。
-        @kb.add("escape", "1")
-        @kb.add("f1")
-        def _(_event, agent_id=1):
-            self._handle_send(agent_id)
+        # 送信はTextAreaのaccept_handler(Enterキー)に任せ、ここではTabによる
+        # 送信先切り替えとCtrl+Tによる表示切り替えのみをバインドする。
+        # ファイル先頭の docstring に、この方式を選んだ経緯を記載している。
+        @kb.add("tab")
+        def _(_event):
+            self._cycle_target()
 
-        @kb.add("escape", "2")
-        @kb.add("f2")
-        def _(_event, agent_id=2):
-            self._handle_send(agent_id)
+        @kb.add("c-t")
+        def _(_event):
+            self._toggle_view()
 
         @kb.add("c-c")
         @kb.add("c-q")
@@ -62,15 +84,14 @@ class Tui:
         log_window = Window(content=BufferControl(buffer=self._log_buffer), wrap_lines=True)
         status_window = Window(content=FormattedTextControl(self._status_text), height=1, style="reverse")
 
-        agent1 = self._agent_map.get(1) or self._agent_map.get("1") or "?"
-        agent2 = self._agent_map.get(2) or self._agent_map.get("2") or "?"
-        input_title = f"入力 (Alt+1/F1→{agent1} / Alt+2/F2→{agent2} / Ctrl-C: 終了)"
+        self._log_frame = Frame(log_window, title=self._log_frame_title())
+        self._input_frame = Frame(self._input_area, title=self._input_frame_title(), height=5)
 
         root = HSplit(
             [
                 status_window,
-                Frame(log_window, title="ログ"),
-                Frame(self._input_area, title=input_title, height=5),
+                self._log_frame,
+                self._input_frame,
             ]
         )
 
@@ -90,24 +111,65 @@ class Tui:
         if self.app.is_running:
             self.app.invalidate()
 
+    def _agent_name(self, agent_id: int) -> str:
+        return self._agent_map.get(agent_id) or self._agent_map.get(str(agent_id)) or f"agent_id={agent_id}"
+
+    def _input_frame_title(self) -> str:
+        target_name = self._agent_name(self._current_target)
+        return f"入力 (送信先: {target_name} / Tab:切替 / Enter:送信 / Ctrl+T:表示切替 / Ctrl-C:終了)"
+
+    def _cycle_target(self) -> None:
+        index = self._target_ids.index(self._current_target)
+        self._current_target = self._target_ids[(index + 1) % len(self._target_ids)]
+        self._input_frame.title = self._input_frame_title()
+        if self.app.is_running:
+            self.app.invalidate()
+
+    def _log_frame_title(self) -> str:
+        return "会話" if self._view_mode == "conversation" else "ログ"
+
+    def _toggle_view(self) -> None:
+        self._view_mode = "conversation" if self._view_mode == "log" else "log"
+        self._log_frame.title = self._log_frame_title()
+        self._render_active_buffer()
+
+    def _render_active_buffer(self) -> None:
+        lines = self._conversation_lines if self._view_mode == "conversation" else self._log_lines
+        new_text = "\n".join(lines)
+        self._log_buffer.set_document(Document(new_text, cursor_position=len(new_text)), bypass_readonly=True)
+        if self.app.is_running:
+            self.app.invalidate()
+
     def append_line(self, text: str) -> None:
         for line in text.splitlines() or [""]:
             self._log_lines.append(line)
         if len(self._log_lines) > MAX_LOG_LINES:
             self._log_lines = self._log_lines[-MAX_LOG_LINES:]
 
-        new_text = "\n".join(self._log_lines)
-        self._log_buffer.set_document(Document(new_text, cursor_position=len(new_text)), bypass_readonly=True)
-        if self.app.is_running:
-            self.app.invalidate()
+        if self._view_mode == "log":
+            self._render_active_buffer()
 
-    def _handle_send(self, agent_id: int) -> None:
-        text = self._input_area.text.strip()
+    def append_conversation(self, text: str) -> None:
+        for line in text.splitlines() or [""]:
+            self._conversation_lines.append(line)
+        if len(self._conversation_lines) > MAX_LOG_LINES:
+            self._conversation_lines = self._conversation_lines[-MAX_LOG_LINES:]
+
+        if self._view_mode == "conversation":
+            self._render_active_buffer()
+
+    def _on_accept(self, buffer: Buffer) -> bool:
+        """TextAreaのaccept_handler。Enter押下時にprompt_toolkit本体から呼ばれる。"""
+        text = buffer.text.strip()
         if not text:
-            return
-        self._input_area.buffer.reset()
+            return False
+
+        agent_id = self._current_target
+        agent_name = self._agent_name(agent_id)
         self.append_line(f"[手動入力→agent_id={agent_id}] {text}")
+        self.append_conversation(f"→ {agent_name}: {text}")
         asyncio.create_task(self._send_and_log(agent_id, text))
+        return False  # 送信後は入力欄をクリアする
 
     async def _send_and_log(self, agent_id: int, text: str) -> None:
         try:

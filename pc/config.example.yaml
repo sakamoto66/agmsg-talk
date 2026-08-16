@@ -32,6 +32,7 @@ agmsg:
   message_prefix: "(これは音声入力したものです。必ずagmsgで返信してください) "
   # from_agent宛の受信メッセージをポーリングする間隔(秒)。TUIログに表示される。
   poll_interval: 3
+  # 起動時にteamの登録済みagent一覧と照合し、未登録の名前があればwarningを出す(タイポ検知)。
   agent_map:
     1: "claude" # M5StickS3 BtnA
     2: "cody"   # M5StickS3 BtnB

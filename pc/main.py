@@ -72,8 +72,14 @@ async def tts_worker(queue: "asyncio.Queue[str]", tts: VoicevoxTts) -> None:
             logger.exception("VOICEVOX speech failed")
 
 
-async def send_to_agent(agmsg_cfg: dict, agent_id: int, text: str) -> bool:
-    """文字起こし/手動入力テキストを、agent_id に対応するagmsgエージェントへ送信する。"""
+async def send_to_agent(
+    agmsg_cfg: dict, agent_id: int, text: str, on_sent=None
+) -> bool:
+    """文字起こし/手動入力テキストを、agent_id に対応するagmsgエージェントへ送信する。
+
+    on_sent が指定されていれば、送信成功時に on_sent(to_agent, body) を呼ぶ
+    (TUIの会話表示への転記用)。
+    """
     agent_map = agmsg_cfg.get("agent_map", {})
     send_script = os.path.expanduser(agmsg_cfg.get("send_script", "")).replace("\\", "/")
     team = agmsg_cfg.get("team", "")
@@ -93,11 +99,13 @@ async def send_to_agent(agmsg_cfg: dict, agent_id: int, text: str) -> bool:
     ok = await asyncio.to_thread(agmsg_client.send, send_script, team, from_agent, to_agent, body)
     if ok:
         logger.info("Sent to agmsg agent %r", to_agent)
+        if on_sent is not None:
+            on_sent(to_agent, body)
     return ok
 
 
 async def process_messages(
-    queue: "asyncio.Queue[tuple[int, bytes]]", agmsg_cfg: dict, transcribe_fn
+    queue: "asyncio.Queue[tuple[int, bytes]]", agmsg_cfg: dict, transcribe_fn, on_sent=None
 ) -> None:
     while True:
         agent_id, pcm_bytes = await queue.get()
@@ -114,7 +122,7 @@ async def process_messages(
             continue
 
         logger.info("Transcript: %s", text)
-        await send_to_agent(agmsg_cfg, agent_id, text)
+        await send_to_agent(agmsg_cfg, agent_id, text, on_sent=on_sent)
 
 
 async def _signal_responsiveness_loop() -> None:
@@ -144,10 +152,34 @@ async def register_agent(agmsg_cfg: dict) -> None:
         logger.warning("agmsg agent registration failed (team=%s, agent=%s)", team, from_agent)
 
 
-async def poll_inbox_loop(agmsg_cfg: dict, speak_queue: "asyncio.Queue[str] | None" = None) -> None:
+async def validate_agent_map(agmsg_cfg: dict) -> None:
+    """agent_mapに書かれた送信先名がteamに実在するかを起動時に照合し、
+    存在しないものはタイポ等の疑いとしてwarningを出す(致命的にはしない)。
+    """
+    send_script = agmsg_cfg.get("send_script", "")
+    team = agmsg_cfg["team"]
+    agent_map = agmsg_cfg.get("agent_map", {})
+
+    known_agents = await asyncio.to_thread(agmsg_client.list_team_agents, send_script, team)
+    if not known_agents:
+        return
+
+    for button_id, agent_name in agent_map.items():
+        if agent_name not in known_agents:
+            logger.warning(
+                "agent_map[%s]=%r is not registered in agmsg team %r (known: %s)",
+                button_id, agent_name, team, ", ".join(known_agents),
+            )
+
+
+async def poll_inbox_loop(
+    agmsg_cfg: dict, speak_queue: "asyncio.Queue[str] | None" = None, on_received=None
+) -> None:
     """agmsgの受信メッセージを定期ポーリングし、ログ(TUI)へ表示する。
 
     speak_queueが指定されていれば、受信本文を読み上げキューへ積む。
+    on_receivedが指定されていれば、on_received(from_name, body)を呼ぶ
+    (TUIの会話表示への転記用)。
     呼び出し元でteamが設定済みであることを確認してから起動すること。
     """
     send_script = agmsg_cfg.get("send_script", "")
@@ -164,6 +196,8 @@ async def poll_inbox_loop(agmsg_cfg: dict, speak_queue: "asyncio.Queue[str] | No
 
         for _ts, from_name, body in messages:
             logger.info("[受信 %s] %s", from_name, body)
+            if on_received is not None:
+                on_received(from_name, body)
             if speak_queue is not None:
                 speak_queue.put_nowait(body)
 
@@ -227,15 +261,19 @@ async def main_async(config_path: str, use_tui: bool = True) -> None:
 
     if agmsg_cfg.get("team"):
         await register_agent(agmsg_cfg)
+        await validate_agent_map(agmsg_cfg)
 
     receiver.start()
 
+    on_sent = (lambda agent, text: tui.append_conversation(f"→ {agent}: {text}")) if tui is not None else None
+    on_received = (lambda frm, body: tui.append_conversation(f"← {frm}: {body}")) if tui is not None else None
+
     tasks = [
         asyncio.create_task(_signal_responsiveness_loop()),
-        asyncio.create_task(process_messages(queue, agmsg_cfg, transcribe_fn)),
+        asyncio.create_task(process_messages(queue, agmsg_cfg, transcribe_fn, on_sent=on_sent)),
     ]
     if agmsg_cfg.get("team"):
-        tasks.append(asyncio.create_task(poll_inbox_loop(agmsg_cfg, speak_queue)))
+        tasks.append(asyncio.create_task(poll_inbox_loop(agmsg_cfg, speak_queue, on_received=on_received)))
     if tts is not None:
         tasks.append(asyncio.create_task(tts_worker(speak_queue, tts)))
     if tui is not None:

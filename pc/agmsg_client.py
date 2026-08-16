@@ -9,6 +9,7 @@ import subprocess
 logger = logging.getLogger(__name__)
 
 _INBOX_LINE_RE = re.compile(r"^\s*\[(?P<ts>[^\]]+)\]\s(?P<from>[^:]+):\s(?P<body>.*)$")
+_TEAM_MEMBER_LINE_RE = re.compile(r"^\s*(?P<name>\S+)\s\(")
 
 # PATH上の"bash"はWindows Storeのbash.exeスタブ(WSL起動用)を指すことがあり、
 # その場合Windowsパス(C:/...)をそのまま渡してもWSL側のファイルシステムには
@@ -61,6 +62,33 @@ def register(send_script: str, team: str, agent: str, agent_type: str, project_p
         return False
     logger.info("agmsg join: %s", result.stdout.strip())
     return True
+
+
+def list_team_agents(send_script: str, team: str) -> list[str]:
+    """agmsgのteam.shを呼び出し、teamに登録済みのagent名一覧を返す。
+
+    send.shと同じディレクトリにあるteam.shを使う。取得に失敗した場合は
+    (agmsg未セットアップ等)空リストを返す。
+    """
+    send_script_path = os.path.expanduser(send_script).replace("\\", "/")
+    team_script = os.path.join(os.path.dirname(send_script_path), "team.sh").replace("\\", "/")
+
+    result = subprocess.run(
+        [_resolve_bash(), team_script, team],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if result.returncode != 0:
+        logger.warning("agmsg team lookup failed (exit %d): %s", result.returncode, result.stderr.strip())
+        return []
+
+    agents: list[str] = []
+    for line in result.stdout.splitlines():
+        m = _TEAM_MEMBER_LINE_RE.match(line)
+        if m:
+            agents.append(m.group("name"))
+    return agents
 
 
 def poll_inbox(send_script: str, team: str, agent: str) -> list[tuple[str, str, str]]:

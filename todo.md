@@ -49,3 +49,12 @@
     `keyboard_hook.enabled`をfalseに変更
   - 注意: BLE HIDデバイスは(bleakの自動スキャン接続と違い)WindowsのBluetooth設定で
     事前に明示的なペアリングが必要(通常のゲームコントローラーと同じ)
+- [x] TUIモードの時をログ表示と会話表示を切り替えるようにしてほしい
+  - pc/tui.py: Ctrl+Tでログ⇔会話表示(agmsg送受信本文のみ「→宛先: 本文」「←送信元: 本文」)を切替
+  - pc/main.py: send_to_agent/poll_inbox_loopにon_sent/on_receivedコールバックを追加し、
+    TUI利用時のみ会話表示へ転記
+  - 手動送信の宛先選択キー(Alt+1/2, F1/F2, Ctrl+文字, Ctrl+数字, Ctrl+Enter)は実機で
+    ことごとく環境依存の不具合が出たため、TabでagentMap切替+Enterで送信
+    (TextArea標準のaccept_handlerを使用)する方式に変更
+  - pc/agmsg_client.py: team.shを呼ぶlist_team_agents()を追加し、pc/main.pyの起動時に
+    agent_mapの宛先がteamに実在するか検証してwarningを出すvalidate_agent_map()を追加
