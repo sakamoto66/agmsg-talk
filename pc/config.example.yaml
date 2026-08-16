@@ -12,6 +12,12 @@ whisper:
   model_path: "C:/Users/sakam/models/ggml-small.bin"
   language: "ja"
 
+recording:
+  # 録音中に無音区間を検知したら、その時点までの音声で途中経過の文字起こしを行い
+  # TUIログに表示する(録音自体は継続し、最終送信は録音終了時にまとめて行われる)。
+  silence_threshold: 300
+  silence_duration: 1.2
+
 agmsg:
   # agmsgインストール後、実際のパス/チーム名/送信元エージェント名に置き換えること。
   # team もしくは from_agent が空の場合、agmsgへの送信はスキップされコンソールに警告のみ出力する。

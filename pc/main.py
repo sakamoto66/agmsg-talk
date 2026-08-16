@@ -1,12 +1,14 @@
-"""M5Stick-S3から受信した音声をwhisper-cliで文字起こしし、agmsg経由で
+"""M5Stick-S3から受信した音声をwhisperで文字起こしし、agmsg経由で
 指定エージェント（claude/cody）へ送信するメインスクリプト。
 
 使い方:
     python main.py --config config.yaml
+    python main.py --config config.yaml --no-tui  # TUIを使わずコンソールログのみ
 """
 
 import argparse
 import asyncio
+import contextlib
 import logging
 import os
 import sys
@@ -25,6 +27,7 @@ import yaml
 import agmsg_client
 import transcribe
 from ble_receiver import BleReceiver
+from tui import Tui, TuiLogHandler
 from whisper_server import WhisperServerManager
 
 logger = logging.getLogger(__name__)
@@ -52,17 +55,36 @@ def make_transcribe_fn(whisper_cfg: dict, server_manager: WhisperServerManager |
     return transcribe_fn
 
 
-async def process_messages(queue: "asyncio.Queue[tuple[int, bytes]]", config: dict, transcribe_fn) -> None:
-    agmsg_cfg = config["agmsg"]
+async def send_to_agent(agmsg_cfg: dict, agent_id: int, text: str) -> bool:
+    """文字起こし/手動入力テキストを、agent_id に対応するagmsgエージェントへ送信する。"""
     agent_map = agmsg_cfg.get("agent_map", {})
     send_script = os.path.expanduser(agmsg_cfg.get("send_script", "")).replace("\\", "/")
     team = agmsg_cfg.get("team", "")
     from_agent = agmsg_cfg.get("from_agent", "")
     force = agmsg_cfg.get("force", False)
 
+    to_agent = agent_map.get(agent_id) or agent_map.get(str(agent_id))
+    if to_agent is None:
+        logger.warning("No agent mapped for agent_id=%s, skipping agmsg send", agent_id)
+        return False
+
+    if not team or not from_agent:
+        logger.warning("agmsg team/from_agent not configured, skipping send")
+        return False
+
+    ok = await asyncio.to_thread(agmsg_client.send, send_script, team, from_agent, to_agent, text, force)
+    if ok:
+        logger.info("Sent to agmsg agent %r", to_agent)
+    return ok
+
+
+async def process_messages(
+    queue: "asyncio.Queue[tuple[int, bytes, bool]]", agmsg_cfg: dict, transcribe_fn
+) -> None:
     while True:
-        agent_id, pcm_bytes = await queue.get()
-        logger.info("Received %d bytes of PCM (agent_id=%d)", len(pcm_bytes), agent_id)
+        agent_id, pcm_bytes, is_final = await queue.get()
+        kind = "final" if is_final else "silence-partial"
+        logger.info("Received %d bytes of PCM (agent_id=%s, %s)", len(pcm_bytes), agent_id, kind)
 
         try:
             text = await asyncio.to_thread(transcribe_fn, pcm_bytes)
@@ -74,27 +96,28 @@ async def process_messages(queue: "asyncio.Queue[tuple[int, bytes]]", config: di
             logger.info("Empty transcript, skipping")
             continue
 
+        if not is_final:
+            # 無音検知による途中経過。録音はまだ続いているので送信はせず、
+            # TUIログへの表示のみ行う(最終的な全文は録音終了時に別途送信される)。
+            logger.info("Interim transcript: %s", text)
+            continue
+
         logger.info("Transcript: %s", text)
-
-        to_agent = agent_map.get(agent_id) or agent_map.get(str(agent_id))
-        if to_agent is None:
-            logger.warning("No agent mapped for agent_id=%d, skipping agmsg send", agent_id)
-            continue
-
-        if not team or not from_agent:
-            logger.warning("agmsg team/from_agent not configured, skipping send")
-            continue
-
-        ok = await asyncio.to_thread(agmsg_client.send, send_script, team, from_agent, to_agent, text, force)
-        if ok:
-            logger.info("Sent to agmsg agent %r", to_agent)
+        await send_to_agent(agmsg_cfg, agent_id, text)
 
 
-async def main_async(config_path: str) -> None:
+async def main_async(config_path: str, use_tui: bool = True) -> None:
     config = load_config(config_path)
     whisper_cfg = config["whisper"]
-    queue: "asyncio.Queue[tuple[int, bytes]]" = asyncio.Queue()
-    receiver = BleReceiver(config["ble_device_name"], queue)
+    agmsg_cfg = config["agmsg"]
+    recording_cfg = config.get("recording", {})
+    queue: "asyncio.Queue[tuple[int, bytes, bool]]" = asyncio.Queue()
+    receiver = BleReceiver(
+        config["ble_device_name"],
+        queue,
+        silence_threshold=recording_cfg.get("silence_threshold"),
+        silence_duration=recording_cfg.get("silence_duration"),
+    )
 
     server_manager: WhisperServerManager | None = None
     if whisper_cfg.get("backend", "cli") == "server":
@@ -109,22 +132,57 @@ async def main_async(config_path: str) -> None:
 
     transcribe_fn = make_transcribe_fn(whisper_cfg, server_manager)
 
-    try:
-        await asyncio.gather(
-            receiver.run(),
-            process_messages(queue, config, transcribe_fn),
+    tui: Tui | None = None
+    if use_tui:
+        tui = Tui(
+            agmsg_cfg.get("agent_map", {}),
+            send_fn=lambda agent_id, text: send_to_agent(agmsg_cfg, agent_id, text),
         )
+        root_logger = logging.getLogger()
+        for handler in list(root_logger.handlers):
+            root_logger.removeHandler(handler)
+        tui_handler = TuiLogHandler(tui)
+        tui_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S"))
+        root_logger.addHandler(tui_handler)
+        tui.set_status(f"BLE待受中: {config['ble_device_name']}")
+
+    tasks = [
+        asyncio.create_task(receiver.run()),
+        asyncio.create_task(process_messages(queue, agmsg_cfg, transcribe_fn)),
+    ]
+    if tui is not None:
+        tasks.append(asyncio.create_task(tui.run()))
+
+    try:
+        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in pending:
+            task.cancel()
+        for task in pending:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        for task in done:
+            exc = task.exception()
+            if exc is not None:
+                raise exc
     finally:
         if server_manager is not None:
             server_manager.stop()
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default=str(Path(__file__).parent / "config.yaml"))
+    parser.add_argument(
+        "--no-tui", action="store_true", help="TUIを使わずコンソールログのみで動作する(デバッグ用)"
+    )
     args = parser.parse_args()
-    asyncio.run(main_async(args.config))
+
+    if args.no_tui:
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+    else:
+        logging.basicConfig(level=logging.INFO)
+
+    asyncio.run(main_async(args.config, use_tui=not args.no_tui))
 
 
 if __name__ == "__main__":
