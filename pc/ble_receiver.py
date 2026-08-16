@@ -4,9 +4,7 @@
   1バイトnotify: 0x00 = stop, 0x01 = start(claude宛), 0x02 = start(cody宛)
 
 実際の音声録音はPC側のマイク(MicRecorder)で行う。startで録音開始、
-stopで録音終了しPCMバイト列をキューへ積む。録音中に無音区間を検知した
-場合は、その時点までのPCMを is_final=False としてキューへ積み、
-TUI上に途中経過の文字起こしを表示できるようにする（録音自体は継続）。
+stopで録音終了しPCMバイト列をキューへ積む。
 """
 
 import asyncio
@@ -25,33 +23,11 @@ logger = logging.getLogger(__name__)
 
 
 class BleReceiver:
-    def __init__(
-        self,
-        device_name: str,
-        message_queue: "asyncio.Queue[tuple[int, bytes, bool]]",
-        silence_threshold: int | None = None,
-        silence_duration: float | None = None,
-    ):
+    def __init__(self, device_name: str, message_queue: "asyncio.Queue[tuple[int, bytes]]"):
         self._device_name = device_name
         self._queue = message_queue
-        self._loop: asyncio.AbstractEventLoop | None = None
-
-        recorder_kwargs = {"on_silence": self._on_silence}
-        if silence_threshold is not None:
-            recorder_kwargs["silence_threshold"] = silence_threshold
-        if silence_duration is not None:
-            recorder_kwargs["silence_duration"] = silence_duration
-        self._recorder = MicRecorder(**recorder_kwargs)
-
+        self._recorder = MicRecorder()
         self._agent_id: int | None = None
-
-    def _on_silence(self, pcm_bytes: bytes) -> None:
-        """PortAudioのコールバックスレッドから呼ばれる。無音区間を検知した
-        時点までのPCMを、録音を止めずにasyncioキューへ積む。"""
-        if self._loop is None or self._agent_id is None:
-            return
-        agent_id = self._agent_id
-        self._loop.call_soon_threadsafe(self._queue.put_nowait, (agent_id, pcm_bytes, False))
 
     def _on_notify(self, _sender, data: bytearray) -> None:
         if len(data) < 1:
@@ -79,13 +55,12 @@ class BleReceiver:
             agent_id = self._agent_id
             self._agent_id = None
             logger.info("Recording stopped (%d bytes)", len(pcm_bytes))
-            self._queue.put_nowait((agent_id, pcm_bytes, True))
+            self._queue.put_nowait((agent_id, pcm_bytes))
         except Exception:
             logger.exception("Error handling BLE notify event")
 
     async def run(self) -> None:
         """スキャン→接続→受信を、切断されたら再接続しながら無限に繰り返す。"""
-        self._loop = asyncio.get_running_loop()
         while True:
             try:
                 await self._connect_and_listen()

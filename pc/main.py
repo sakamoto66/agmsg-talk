@@ -79,12 +79,11 @@ async def send_to_agent(agmsg_cfg: dict, agent_id: int, text: str) -> bool:
 
 
 async def process_messages(
-    queue: "asyncio.Queue[tuple[int, bytes, bool]]", agmsg_cfg: dict, transcribe_fn
+    queue: "asyncio.Queue[tuple[int, bytes]]", agmsg_cfg: dict, transcribe_fn
 ) -> None:
     while True:
-        agent_id, pcm_bytes, is_final = await queue.get()
-        kind = "final" if is_final else "silence-partial"
-        logger.info("Received %d bytes of PCM (agent_id=%s, %s)", len(pcm_bytes), agent_id, kind)
+        agent_id, pcm_bytes = await queue.get()
+        logger.info("Received %d bytes of PCM (agent_id=%s)", len(pcm_bytes), agent_id)
 
         try:
             text = await asyncio.to_thread(transcribe_fn, pcm_bytes)
@@ -96,12 +95,6 @@ async def process_messages(
             logger.info("Empty transcript, skipping")
             continue
 
-        if not is_final:
-            # 無音検知による途中経過。録音はまだ続いているので送信はせず、
-            # TUIログへの表示のみ行う(最終的な全文は録音終了時に別途送信される)。
-            logger.info("Interim transcript: %s", text)
-            continue
-
         logger.info("Transcript: %s", text)
         await send_to_agent(agmsg_cfg, agent_id, text)
 
@@ -110,14 +103,8 @@ async def main_async(config_path: str, use_tui: bool = True) -> None:
     config = load_config(config_path)
     whisper_cfg = config["whisper"]
     agmsg_cfg = config["agmsg"]
-    recording_cfg = config.get("recording", {})
-    queue: "asyncio.Queue[tuple[int, bytes, bool]]" = asyncio.Queue()
-    receiver = BleReceiver(
-        config["ble_device_name"],
-        queue,
-        silence_threshold=recording_cfg.get("silence_threshold"),
-        silence_duration=recording_cfg.get("silence_duration"),
-    )
+    queue: "asyncio.Queue[tuple[int, bytes]]" = asyncio.Queue()
+    receiver = BleReceiver(config["ble_device_name"], queue)
 
     server_manager: WhisperServerManager | None = None
     if whisper_cfg.get("backend", "cli") == "server":
