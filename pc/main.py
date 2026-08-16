@@ -99,6 +99,29 @@ async def process_messages(
         await send_to_agent(agmsg_cfg, agent_id, text)
 
 
+async def poll_inbox_loop(agmsg_cfg: dict) -> None:
+    """agmsgの受信メッセージを定期ポーリングし、ログ(TUI)へ表示する。
+
+    呼び出し元でteam/from_agentが設定済みであることを確認してから起動すること。
+    """
+    send_script = agmsg_cfg.get("send_script", "")
+    team = agmsg_cfg["team"]
+    from_agent = agmsg_cfg["from_agent"]
+    interval = agmsg_cfg.get("poll_interval", 3)
+
+    while True:
+        try:
+            messages = await asyncio.to_thread(agmsg_client.poll_inbox, send_script, team, from_agent)
+        except Exception:
+            logger.exception("agmsg inbox polling failed")
+            messages = []
+
+        for _ts, from_name, body in messages:
+            logger.info("[受信 %s] %s", from_name, body)
+
+        await asyncio.sleep(interval)
+
+
 async def main_async(config_path: str, use_tui: bool = True) -> None:
     config = load_config(config_path)
     whisper_cfg = config["whisper"]
@@ -137,6 +160,8 @@ async def main_async(config_path: str, use_tui: bool = True) -> None:
         asyncio.create_task(receiver.run()),
         asyncio.create_task(process_messages(queue, agmsg_cfg, transcribe_fn)),
     ]
+    if agmsg_cfg.get("team") and agmsg_cfg.get("from_agent"):
+        tasks.append(asyncio.create_task(poll_inbox_loop(agmsg_cfg)))
     if tui is not None:
         tasks.append(asyncio.create_task(tui.run()))
 

@@ -20,6 +20,8 @@ agmsg:
   from_agent: ""
   # team未登録のエージェントとして送信する場合はtrue (agmsg send.shの--forceに対応)
   force: false
+  # from_agent宛の受信メッセージをポーリングする間隔(秒)。TUIログに表示される。
+  poll_interval: 3
   agent_map:
     1: "claude" # M5StickS3 BtnA
     2: "cody"   # M5StickS3 BtnB

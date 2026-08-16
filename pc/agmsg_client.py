@@ -1,10 +1,14 @@
-"""agmsgのsend.shを呼び出して、文字起こし結果を特定のエージェントへ送信するモジュール。"""
+"""agmsgのsend.sh/inbox.shを呼び出して、文字起こし結果の送信と
+受信メッセージのポーリングを行うモジュール。"""
 
 import logging
 import os
+import re
 import subprocess
 
 logger = logging.getLogger(__name__)
+
+_INBOX_LINE_RE = re.compile(r"^\s*\[(?P<ts>[^\]]+)\]\s(?P<from>[^:]+):\s(?P<body>.*)$")
 
 # PATH上の"bash"はWindows Storeのbash.exeスタブ(WSL起動用)を指すことがあり、
 # その場合Windowsパス(C:/...)をそのまま渡してもWSL側のファイルシステムには
@@ -38,3 +42,30 @@ def send(send_script: str, team: str, from_agent: str, to_agent: str, message: s
         logger.error("agmsg send failed (exit %d): %s", result.returncode, result.stderr.strip())
         return False
     return True
+
+
+def poll_inbox(send_script: str, team: str, agent: str) -> list[tuple[str, str, str]]:
+    """未読メッセージをinbox.sh経由で取得し、既読にする。
+
+    send.shと同じディレクトリにあるinbox.shを使う。戻り値は
+    (timestamp, from_agent, body) のリスト(古い順)。未読が無ければ空リスト。
+    """
+    send_script_path = os.path.expanduser(send_script).replace("\\", "/")
+    inbox_script = os.path.join(os.path.dirname(send_script_path), "inbox.sh").replace("\\", "/")
+
+    result = subprocess.run(
+        [_resolve_bash(), inbox_script, team, agent, "--quiet"],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if result.returncode != 0:
+        logger.error("agmsg inbox check failed (exit %d): %s", result.returncode, result.stderr.strip())
+        return []
+
+    messages: list[tuple[str, str, str]] = []
+    for line in result.stdout.splitlines():
+        m = _INBOX_LINE_RE.match(line)
+        if m:
+            messages.append((m.group("ts"), m.group("from"), m.group("body")))
+    return messages

@@ -52,3 +52,10 @@ TUIを使わずコンソールログのみで動かしたい場合（デバッ�
 ```bash
 python main.py --config config.yaml --no-tui
 ```
+
+## agmsgエージェントとしての受信
+
+`agmsg.team`/`agmsg.from_agent`が設定されていれば、`main.py`起動中は自分自身
+（`from_agent`）宛のagmsgメッセージを`agmsg.poll_interval`秒間隔でポーリングし、
+届いたメッセージをログ欄に`[受信 <送信元>] <本文>`の形式で表示する。他のagmsg
+エージェント（claude/codyなど）から話しかけられた内容をTUI上で確認できる。
