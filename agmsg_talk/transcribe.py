@@ -28,6 +28,17 @@ PAD_BYTES = int(SAMPLE_RATE * PAD_SECONDS) * SAMPLE_WIDTH
 
 REQUEST_TIMEOUT_SECONDS = 120
 
+# ハルシネーション文言の前後にwhisperが付けがちな句読点・空白。判定時に
+# 正規化のため取り除く(言語非依存になるようASCII/全角の代表的なものだけ)。
+_STRIP_CHARS = "。、！？!?. 　\n\r\t"
+
+
+def _is_hallucination(text: str, hallucination_phrases: "list[str] | None") -> bool:
+    if not hallucination_phrases:
+        return False
+    normalized = text.strip(_STRIP_CHARS)
+    return normalized in hallucination_phrases
+
 
 def transcribe(
     pcm_bytes: bytes,
@@ -37,8 +48,15 @@ def transcribe(
     language: str,
     debug_wav_dir: str | None = None,
     apikey: str | None = None,
+    hallucination_phrases: "list[str] | None" = None,
 ) -> str | None:
-    """PCMバイト列を文字起こしする。結果が空/空白のみならNoneを返す。
+    """PCMバイト列を文字起こしする。
+
+    結果が空/空白のみ、またはhallucination_phrasesのいずれか(前後の句読点・
+    空白は無視して完全一致)と判定された場合はNoneを返す。無音/環境音のみの
+    区間をwhisperに投げた際、実際には何も話されていないのに出力されがちな
+    定型文をconfig.yaml(whisper.hallucination_phrases)側で言語問わず
+    登録できるようにするための仕組み。
 
     api_styleが"whispercpp"ならurlは必須(別途起動したwhisper.cpp serverの
     ベースURL、例: http://127.0.0.1:8090)。"openai"ならurlはOpenAI互換APIの
@@ -59,7 +77,9 @@ def transcribe(
         else:
             text = _transcribe_openai(wav_path, url, model, language, apikey)
 
-    return text or None
+    if not text or _is_hallucination(text, hallucination_phrases):
+        return None
+    return text
 
 
 def _transcribe_openai(

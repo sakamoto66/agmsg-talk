@@ -16,12 +16,11 @@ import sys
 from pathlib import Path
 from typing import Protocol
 
-import agmsg_client
-import transcribe
-from config_loader import load_config
-from gamepad_receiver import GamepadReceiver
-from recording_controller import RecordingController
-from tui import Tui, TuiLogHandler
+from agmsg_talk import agmsg_client, transcribe
+from agmsg_talk.audio.recording_controller import RecordingController
+from agmsg_talk.config_loader import load_config
+from agmsg_talk.input.gamepad_receiver import GamepadReceiver
+from agmsg_talk.tui import Tui, TuiLogHandler
 
 logger = logging.getLogger(__name__)
 
@@ -36,9 +35,12 @@ def make_transcribe_fn(whisper_cfg: dict):
     language = whisper_cfg.get("language", "ja")
     debug_wav_dir = whisper_cfg.get("debug_wav_dir") or None
     apikey = whisper_cfg.get("apikey") or None
+    hallucination_phrases = whisper_cfg.get("hallucination_phrases") or None
 
     def transcribe_fn(pcm_bytes: bytes) -> str | None:
-        return transcribe.transcribe(pcm_bytes, api_style, url, model, language, debug_wav_dir, apikey)
+        return transcribe.transcribe(
+            pcm_bytes, api_style, url, model, language, debug_wav_dir, apikey, hallucination_phrases
+        )
 
     return transcribe_fn
 
@@ -76,7 +78,7 @@ def make_tts_engine(config: dict) -> TtsEngine | None:
         return None
 
     if engine == "voicevox":
-        from voicevox_tts import VoicevoxTts
+        from agmsg_talk.tts.voicevox_tts import VoicevoxTts
 
         voicevox_cfg = config.get("voicevox", {})
         return VoicevoxTts(
@@ -87,7 +89,7 @@ def make_tts_engine(config: dict) -> TtsEngine | None:
         )
 
     if engine == "openai":
-        from openai_tts import OpenAiTts
+        from agmsg_talk.tts.openai_tts import OpenAiTts
 
         openai_tts_cfg = config.get("openai_tts", {})
         return OpenAiTts(
@@ -264,7 +266,7 @@ async def main_async(config_path: str, use_tui: bool = True, voice_enabled: bool
     keyboard_hook_cfg = config.get("keyboard_hook", {})
     keyboard_hook = None
     if keyboard_hook_cfg.get("enabled") and sys.platform == "win32":
-        from keyboard_hook import KeyboardHook
+        from agmsg_talk.input.keyboard_hook import KeyboardHook
 
         keyboard_hook = KeyboardHook(
             keyboard_hook_cfg.get("key_map", {}),

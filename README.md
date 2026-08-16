@@ -114,8 +114,8 @@ Windowsの「Bluetoothデバイスの追加」でペアリングしておくこ�
 読み上げる(TUI利用時は`Ctrl+B`でON/OFF切替可)。install.shはこの機能を自動セットアップしない。
 空文字/省略なら読み上げ機能自体を使わない。
 
-新しいエンジンを追加する場合は、`<engine>_tts.py`に`speak(text: str) -> None`を持つクラスを
-実装し、`main.py`の`make_tts_engine`に分岐を追加し、そのエンジン専用の設定を独立した
+新しいエンジンを追加する場合は、`agmsg_talk/tts/<engine>_tts.py`に`speak(text: str) -> None`を持つ
+クラスを実装し、`main.py`の`make_tts_engine`に分岐を追加し、そのエンジン専用の設定を独立した
 トップレベルセクション(`voicevox:`と同様)として`config.yaml`に追加する。
 
 ### VOICEVOX

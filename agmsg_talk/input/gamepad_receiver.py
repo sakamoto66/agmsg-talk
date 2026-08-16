@@ -23,8 +23,8 @@ import struct
 import threading
 from ctypes import wintypes
 
-import keyboard_hook as kh
-from recording_controller import RecordingController
+from agmsg_talk.audio.recording_controller import RecordingController
+from agmsg_talk.input import win32_input as w32
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +51,7 @@ class GamepadReceiver:
         self._pressed_bits: set[int] = set()
         self._known_device: int | None = None
 
-        self._wndproc_ref = kh.WNDPROC(self._wndproc)  # GC対策(ctypesの関数ポインタは参照を保持しないと消える)
+        self._wndproc_ref = w32.WNDPROC(self._wndproc)  # GC対策(ctypesの関数ポインタは参照を保持しないと消える)
         self._hwnd: int | None = None
         self._hinstance = None
         self._thread_id: int | None = None
@@ -66,39 +66,39 @@ class GamepadReceiver:
 
     def stop(self) -> None:
         if self._thread_id is not None:
-            kh.user32.PostThreadMessageW(self._thread_id, kh.WM_QUIT, 0, 0)
+            w32.user32.PostThreadMessageW(self._thread_id, w32.WM_QUIT, 0, 0)
 
     def _wndproc(self, hwnd, msg, w_param, l_param):
-        if msg == kh.WM_INPUT:
+        if msg == w32.WM_INPUT:
             self._on_raw_input(l_param)
             return 0
         if msg == WM_INPUT_DEVICE_CHANGE and w_param == GIDC_REMOVAL:
             if l_param == self._known_device:
                 self._on_device_removed()
             return 0
-        return kh.user32.DefWindowProcW(hwnd, msg, w_param, l_param)
+        return w32.user32.DefWindowProcW(hwnd, msg, w_param, l_param)
 
     def _on_raw_input(self, l_param: int) -> None:
-        h_raw_input = l_param & kh._PTR_MASK
+        h_raw_input = l_param & w32.PTR_MASK
         size = wintypes.UINT(0)
-        kh.user32.GetRawInputData(h_raw_input, kh.RID_INPUT, None, ctypes.byref(size), ctypes.sizeof(kh._RAWINPUTHEADER))
+        w32.user32.GetRawInputData(h_raw_input, w32.RID_INPUT, None, ctypes.byref(size), ctypes.sizeof(w32.RAWINPUTHEADER))
         if size.value == 0:
             return
 
         buf = ctypes.create_string_buffer(size.value)
-        copied = kh.user32.GetRawInputData(
-            h_raw_input, kh.RID_INPUT, buf, ctypes.byref(size), ctypes.sizeof(kh._RAWINPUTHEADER)
+        copied = w32.user32.GetRawInputData(
+            h_raw_input, w32.RID_INPUT, buf, ctypes.byref(size), ctypes.sizeof(w32.RAWINPUTHEADER)
         )
         if copied != size.value:
             return
 
-        header = ctypes.cast(buf, ctypes.POINTER(kh._RAWINPUTHEADER)).contents
+        header = ctypes.cast(buf, ctypes.POINTER(w32.RAWINPUTHEADER)).contents
         if header.dwType != RIM_TYPEHID:
             return
 
         self._known_device = header.hDevice
         raw = buf.raw
-        header_size = ctypes.sizeof(kh._RAWINPUTHEADER)
+        header_size = ctypes.sizeof(w32.RAWINPUTHEADER)
         if len(raw) < header_size + 8:
             return
         dw_size_hid, dw_count = struct.unpack_from("<II", raw, header_size)
@@ -132,48 +132,34 @@ class GamepadReceiver:
         self._known_device = None
 
     def _run(self) -> None:
-        self._thread_id = kh.kernel32.GetCurrentThreadId()
+        self._thread_id = w32.kernel32.GetCurrentThreadId()
 
-        hinstance = kh.kernel32.GetModuleHandleW(None)
-        wc = kh._WNDCLASSEXW()
-        wc.cbSize = ctypes.sizeof(kh._WNDCLASSEXW)
-        wc.lpfnWndProc = self._wndproc_ref
-        wc.hInstance = hinstance
-        wc.lpszClassName = _WNDCLASS_NAME
-        kh.user32.RegisterClassExW(ctypes.byref(wc))
-
-        hwnd = kh.user32.CreateWindowExW(
-            0, _WNDCLASS_NAME, _WNDCLASS_NAME, 0, 0, 0, 0, 0, kh._HWND_MESSAGE, None, hinstance, None
-        )
-        if not hwnd:
+        window = w32.create_message_window(_WNDCLASS_NAME, self._wndproc_ref)
+        if window is None:
             logger.error("Failed to create gamepad raw input window (WinError=%d)", ctypes.get_last_error())
             return
-        self._hwnd = hwnd
-        self._hinstance = hinstance
+        self._hwnd, self._hinstance = window
 
-        devices = (kh._RAWINPUTDEVICE * 2)(
-            kh._RAWINPUTDEVICE(0x01, 0x04, kh.RIDEV_INPUTSINK | RIDEV_DEVNOTIFY, hwnd),  # Joystick
-            kh._RAWINPUTDEVICE(0x01, 0x05, kh.RIDEV_INPUTSINK | RIDEV_DEVNOTIFY, hwnd),  # Gamepad
+        devices = (w32.RAWINPUTDEVICE * 2)(
+            w32.RAWINPUTDEVICE(0x01, 0x04, w32.RIDEV_INPUTSINK | RIDEV_DEVNOTIFY, self._hwnd),  # Joystick
+            w32.RAWINPUTDEVICE(0x01, 0x05, w32.RIDEV_INPUTSINK | RIDEV_DEVNOTIFY, self._hwnd),  # Gamepad
         )
-        if not kh.user32.RegisterRawInputDevices(devices, len(devices), ctypes.sizeof(kh._RAWINPUTDEVICE)):
+        if not w32.user32.RegisterRawInputDevices(devices, len(devices), ctypes.sizeof(w32.RAWINPUTDEVICE)):
             logger.error("RegisterRawInputDevices failed for gamepad (WinError=%d)", ctypes.get_last_error())
-            kh.user32.DestroyWindow(hwnd)
+            w32.destroy_message_window(self._hwnd, self._hinstance, _WNDCLASS_NAME)
             return
 
         logger.info("Gamepad receiver active (bits=%s)", sorted(self._bit_to_agent))
         msg = wintypes.MSG()
-        while kh.user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            kh.user32.TranslateMessage(ctypes.byref(msg))
-            kh.user32.DispatchMessageW(ctypes.byref(msg))
+        while w32.user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            w32.user32.TranslateMessage(ctypes.byref(msg))
+            w32.user32.DispatchMessageW(ctypes.byref(msg))
 
-        kh.user32.DestroyWindow(hwnd)
-        kh.user32.UnregisterClassW(_WNDCLASS_NAME, hinstance)
+        w32.destroy_message_window(self._hwnd, self._hinstance, _WNDCLASS_NAME)
         logger.info("Gamepad receiver stopped")
 
 
 if __name__ == "__main__":
-    import time
-
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
     class _DummyController:

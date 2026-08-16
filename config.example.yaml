@@ -22,6 +22,16 @@ whisper:
   language: "ja"
   # 送受信した音声を保存するディレクトリ。空文字なら保存しない。
   debug_wav_dir: "debug_wavs"
+  # 無音/環境音のみの区間をwhisperに投げた際、実際には何も話されていないのに
+  # 出力されがちな定型ハルシネーション文言。ここに列挙した文字列と完全一致
+  # (前後の句読点・空白は無視)した場合、文字起こし結果を空扱いにして
+  # エージェントへの送信をスキップする。languageに合わせて任意の言語で
+  # 登録できる。空/省略ならこのフィルタ自体を行わない。
+  hallucination_phrases:
+    - "ご視聴ありがとうございました"
+    - "ご視聴ありがとうございます"
+    - "最後までご視聴いただきありがとうございました"
+    - "ありがとうございました"
 
 agmsg:
   # agmsgインストール後、実際のパス/チーム名に置き換えること。
@@ -49,7 +59,7 @@ agmsg:
 
 # 対象のキーを押している間録音し、離すとagmsg.agentsへ送信する機能。
 # 対象キーの入力は他アプリ/OSへは渡らない(下流にフォールスルーしない)。Windows専用。
-# key_mapに指定できるキー名(pc/keyboard_hook.pyのVK_NAME_MAP参照):
+# key_mapに指定できるキー名(agmsg_talk/input/keyboard_hook.pyのVK_NAME_MAP参照):
 #   numpad0-numpad9, numpad_add, numpad_subtract, numpad_multiply, numpad_divide, numpad_decimal
 #   digit0-digit9 (テンキーではない主要キーボード最上段の数字キー)
 #   a-z (アルファベット)
@@ -61,7 +71,7 @@ keyboard_hook:
   # 指定すると、いずれかの文字列を含むデバイスパスを持つ物理キーボードからの
   # 入力のみを対象にする(大小無視の部分一致)。空/省略時はどのキーボードでも対象。
   # 接続中のデバイスパス一覧は次のコマンドで確認できる:
-  #   python pc/keyboard_hook.py --list-devices
+  #   python -m agmsg_talk.input.keyboard_hook --list-devices
   # 例: 外付けテンキー(VID/PIDで識別)のみを対象にしたい場合
   #   device_match:
   #     - "VID_1234&PID_5678"

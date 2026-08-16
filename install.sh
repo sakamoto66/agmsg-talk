@@ -3,8 +3,8 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/sakamoto66/agmsg-talk/main/install.sh | bash
 #
-# Windows専用(Git Bash上での実行を想定)。gamepad_receiver.py/keyboard_hook.pyが
-# ctypesでWin32 API(Raw Input/WH_KEYBOARD_LL)を直接叩くため、他OSでは動作しない。
+# Windows専用(Git Bash上での実行を想定)。agmsg_talk/input/配下のgamepad_receiver.py/
+# keyboard_hook.pyがctypesでWin32 API(Raw Input/WH_KEYBOARD_LL)を直接叩くため、他OSでは動作しない。
 set -euo pipefail
 
 REPO="sakamoto66/agmsg-talk"

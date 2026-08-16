@@ -4,9 +4,10 @@ start/stopの呼び出し元(GamepadReceiver / KeyboardHook)が違っても、�
 1つしかないため、MicRecorderの所有と排他制御をここに集約する。
 """
 
+import asyncio
 import logging
 
-from mic_recorder import MicRecorder
+from agmsg_talk.audio.mic_recorder import MicRecorder
 
 logger = logging.getLogger(__name__)
 

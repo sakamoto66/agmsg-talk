@@ -17,7 +17,7 @@ from dotenv import load_dotenv
 
 _ENV_VAR_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}")
 
-_DOTENV_PATH = Path(__file__).resolve().parent / ".env"
+_DOTENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 
 def load_config(path: str) -> dict:
