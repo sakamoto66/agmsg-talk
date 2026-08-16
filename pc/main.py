@@ -2,8 +2,8 @@
 指定エージェント（claude/cody）へ送信するメインスクリプト。
 
 使い方:
-    python main.py --config config.yaml
-    python main.py --config config.yaml --no-tui  # TUIを使わずコンソールログのみ
+    python main.py --config config.yaml             # コンソールログのみ(既定)
+    python main.py --config config.yaml --tui       # TUIを使う
 """
 
 import argparse
@@ -264,17 +264,17 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default=str(Path(__file__).parent / "config.yaml"))
     parser.add_argument(
-        "--no-tui", action="store_true", help="TUIを使わずコンソールログのみで動作する(デバッグ用)"
+        "--tui", action="store_true", help="TUIを使う(既定はコンソールログのみで動作)"
     )
     args = parser.parse_args()
 
-    if args.no_tui:
-        logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-    else:
+    if args.tui:
         logging.basicConfig(level=logging.INFO)
+    else:
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
     try:
-        asyncio.run(main_async(args.config, use_tui=not args.no_tui))
+        asyncio.run(main_async(args.config, use_tui=args.tui))
     except KeyboardInterrupt:
         logging.getLogger(__name__).info("Ctrl-Cを受信したため終了します")
 
