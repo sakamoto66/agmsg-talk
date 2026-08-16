@@ -3,7 +3,6 @@ M5Stickゲームパッドのファームウェアは別リポジトリ `../m5sti
 ## セットアップ
 
 ```bash
-cd pc
 pip install -r requirements.txt
 python main.py --config config.yaml
 ```

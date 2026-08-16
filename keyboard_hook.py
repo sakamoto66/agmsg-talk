@@ -919,7 +919,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--config",
         default=str(Path(__file__).parent / "config.yaml"),
-        help="--select-deviceで書き込むconfig.yamlのパス(既定: pc/config.yaml)",
+        help="--select-deviceで書き込むconfig.yamlのパス(既定: config.yaml)",
     )
     args = parser.parse_args()
 

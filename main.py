@@ -165,8 +165,8 @@ async def register_agent(agmsg_cfg: dict) -> None:
     send_script = agmsg_cfg.get("send_script", "")
     team = agmsg_cfg["team"]
     from_agent = agmsg_cfg.get("from_agent") or DEFAULT_FROM_AGENT
-    # main.pyはpc/配下にあるため、プロジェクトルート(リポジトリ直下)を渡す。
-    project_path = str(Path(__file__).resolve().parent.parent).replace("\\", "/")
+    # main.pyはリポジトリ直下にあるため、その親ディレクトリがプロジェクトルート。
+    project_path = str(Path(__file__).resolve().parent).replace("\\", "/")
 
     ok = await asyncio.to_thread(agmsg_client.register, send_script, team, from_agent, "agmsg-app", project_path)
     if not ok:

@@ -1,5 +1,5 @@
-pc/config.yaml
-pc/debug_wavs/
+config.yaml
+debug_wavs/
 voicevox/
 __pycache__
 .serena
