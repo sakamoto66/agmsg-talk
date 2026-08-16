@@ -12,4 +12,40 @@
   - CUDA版を使う(./download --exclude c-api --devices cuda 実行済み)
   - pip install voicevox_core-0.17.0-cp310-abi3-win_amd64.whl (GitHub Releasesから直接、pc/requirements.txtにコメントでURL記載)
   - CUDA実行時、cuDNNがzlibwapi.dllを要求しクラッシュしたため、voicevox/voicevox_core/additional_libraries/にzlibwapi.dllを追加して解決(gitignore対象なので再セットアップ時は再取得が必要)
-
+- [x] 特定のキーボード及びテンキーからの入力をフックして、下流にわたさないようにし、m5stickのボタン操作の代わりにする
+  - pc/keyboard_hook.py: WH_KEYBOARD_LLでテンキー等をフックし、下流アプリへは渡さず(CallNextHookExを呼ばない)、押下中/離した時にRecordingControllerのstart/stopを呼ぶ(Windows専用)
+  - pc/recording_controller.py: BLE(ble_receiver.py)とキーボードフックで共有する録音状態機械として新規分離
+  - config.yaml/config.example.yamlに`keyboard_hook.enabled`/`key_map`を追加(既定は無効)
+  - `keyboard_hook.device_match`で特定の物理キーボード/テンキーのみを対象にする機能を追加したが、
+    実機検証でRaw Input(WM_INPUT)が特定のUSBキーボードからは一度も届かず(WH_KEYBOARD_LL側は検知できるのに)、
+    タイムアウト→再注入(SendInput)がsent=0で失敗する不具合が発覚。原因未特定のため
+    **device_matchは非推奨・config.yamlでは空([])運用に戻した**(コードとCLIは残置、将来の再調査用)
+    - `python pc/keyboard_hook.py --list-devices`/`--watch`/`--select-device`は動作確認済み(人が読める名称付き一覧、打鍵しながらの判別、config.yamlへの自動書き込み)
+    - サーキットブレーカー(2秒間に20回再注入で自動的にdevice_matchを無効化)を保険として追加済み
+  - Windowsの asyncio ProactorEventLoop がCtrl+Cを取りこぼす問題への対策として、main.pyに短間隔で起床するダミーループを追加(--no-tuiでのCtrl+C動作を確認済み)
+  - **根本原因を特定**: `diagnose_swallow.py`での実機検証により、WH_KEYBOARD_LLでキーを握りつぶす(swallowする)と、
+    そのキーストロークに対するRaw Input(WM_INPUT)自体がOSレベルで生成されなくなることが判明。
+    「握りつぶす前にRaw Inputでデバイスを確認する」という設計は原理的に実現不可能(自己矛盾)と確定。
+    → device_matchによるキーボードフックのデバイス判別方式は諦め、ゲームパッド方式に切り替え(下記)
+- [x] M5Stickをゲームパッドとして認識させ、PC側はゲームパッド入力を受け付けるようにする
+  (キーボードフックのdevice_match問題を根本回避するため。ゲームパッドは通常のキー入力と
+  OS上で完全に独立しているのでRaw Input/LLフックの問題が起きない)
+  - m5stick/src/main.cpp: 独自BLE GATTサービス(0x00/0x01/0x02 notify)を廃止し、NimBLEHIDDeviceで
+    BLE HID over GATTの2ボタンゲームパッドとして実装(BtnA=bit0, BtnB=bit1の1バイトinput report)。
+    ボンディング(Just Works)を有効化。ビルド確認済み(pio run成功)。実機書き込み・ペアリング・動作確認済み
+  - Windowsのjoy.cplでは0軸2ボタンデバイスとして正しく認識・動作したが、**pygame(SDL2)は
+    DirectInput/RAWINPUT/WGI/HIDAPIどのバックエンドでもこのデバイスを検出できなかった**
+    (diagnose_gamepad.pyで全パターン検証、すべてCOUNT=0)。原因はSDL2側の制約と判断し、
+    pygameは不採用に変更
+  - 代わりにRaw Input APIで直接HIDレポートを読む方式に変更(diagnose_gamepad_rawinput.pyで
+    実機検証: data=`[reportId=0x01, buttonBitmask]`、bit0=BtnA/bit1=BtnBを確認)。
+    pc/gamepad_receiver.pyをpygameからRaw Input(RegisterRawInputDevices, usage page=1/
+    usage=4,5)ベースに書き換え。キーボードと違い他アプリの入力を握りつぶすものではないため、
+    WH_KEYBOARD_LLのような複雑な相関は不要でシンプルに実現できた
+  - pc/main.py: BleReceiverをGamepadReceiverに置き換え、bleak/BLE関連のCOM初期化コードを削除
+  - pc/ble_receiver.pyを削除、pc/requirements.txtからbleakとpygameの両方を削除
+    (Raw Input方式はctypes標準ライブラリのみで完結)
+  - config.yaml/config.example.yamlに`gamepad.button_map`を追加、`ble_device_name`を削除、
+    `keyboard_hook.enabled`をfalseに変更
+  - 注意: BLE HIDデバイスは(bleakの自動スキャン接続と違い)WindowsのBluetooth設定で
+    事前に明示的なペアリングが必要(通常のゲームコントローラーと同じ)

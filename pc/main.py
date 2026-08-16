@@ -14,19 +14,12 @@ import os
 import sys
 from pathlib import Path
 
-if sys.platform == "win32":
-    # sounddevice(PortAudio)を後からimportするとCOMをSTAで初期化してしまい、
-    # bleakのWinRTバックエンドが要求するMTAと衝突して接続処理がハングする。
-    # 他のライブラリがCOMに触れる前に、この時点でMTAとして初期化しておく。
-    import ctypes
-
-    ctypes.windll.ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED
-
 import yaml
 
 import agmsg_client
 import transcribe
-from ble_receiver import BleReceiver
+from gamepad_receiver import GamepadReceiver
+from recording_controller import RecordingController
 from tui import Tui, TuiLogHandler
 from voicevox_tts import VoicevoxTts
 from whisper_server import WhisperServerManager
@@ -124,6 +117,15 @@ async def process_messages(
         await send_to_agent(agmsg_cfg, agent_id, text)
 
 
+async def _signal_responsiveness_loop() -> None:
+    """WindowsのProactorEventLoopは他に起床要因(タイマー等)が無いとIOCP待機に
+    長時間張り付き、Ctrl+C(SIGINT)の検知が遅れる/効かなくなることがあるため、
+    短い間隔でループを起こして確実にCtrl+Cを拾えるようにするだけのタスク。
+    """
+    while True:
+        await asyncio.sleep(0.2)
+
+
 async def register_agent(agmsg_cfg: dict) -> None:
     """起動時にfrom_agentをagmsgチームの正式メンバーとして登録する(冪等)。
 
@@ -172,8 +174,25 @@ async def main_async(config_path: str, use_tui: bool = True) -> None:
     config = load_config(config_path)
     whisper_cfg = config["whisper"]
     agmsg_cfg = config["agmsg"]
+    gamepad_cfg = config["gamepad"]
     queue: "asyncio.Queue[tuple[int, bytes]]" = asyncio.Queue()
-    receiver = BleReceiver(config["ble_device_name"], queue)
+    controller = RecordingController(queue)
+    receiver = GamepadReceiver(gamepad_cfg.get("button_map", {}), controller, asyncio.get_running_loop())
+
+    keyboard_hook_cfg = config.get("keyboard_hook", {})
+    keyboard_hook = None
+    if keyboard_hook_cfg.get("enabled") and sys.platform == "win32":
+        from keyboard_hook import KeyboardHook
+
+        keyboard_hook = KeyboardHook(
+            keyboard_hook_cfg.get("key_map", {}),
+            controller,
+            asyncio.get_running_loop(),
+            device_match=keyboard_hook_cfg.get("device_match"),
+        )
+        keyboard_hook.start()
+    elif keyboard_hook_cfg.get("enabled"):
+        logger.warning("keyboard_hook is only supported on Windows, ignoring")
 
     server_manager: WhisperServerManager | None = None
     if whisper_cfg.get("backend", "cli") == "server":
@@ -204,13 +223,15 @@ async def main_async(config_path: str, use_tui: bool = True) -> None:
         tui_handler = TuiLogHandler(tui)
         tui_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S"))
         root_logger.addHandler(tui_handler)
-        tui.set_status(f"BLE待受中: {config['ble_device_name']}")
+        tui.set_status("ゲームパッド待受中")
 
     if agmsg_cfg.get("team"):
         await register_agent(agmsg_cfg)
 
+    receiver.start()
+
     tasks = [
-        asyncio.create_task(receiver.run()),
+        asyncio.create_task(_signal_responsiveness_loop()),
         asyncio.create_task(process_messages(queue, agmsg_cfg, transcribe_fn)),
     ]
     if agmsg_cfg.get("team"):
@@ -232,6 +253,9 @@ async def main_async(config_path: str, use_tui: bool = True) -> None:
             if exc is not None:
                 raise exc
     finally:
+        receiver.stop()
+        if keyboard_hook is not None:
+            keyboard_hook.stop()
         if server_manager is not None:
             server_manager.stop()
 
@@ -249,7 +273,10 @@ def main() -> None:
     else:
         logging.basicConfig(level=logging.INFO)
 
-    asyncio.run(main_async(args.config, use_tui=not args.no_tui))
+    try:
+        asyncio.run(main_async(args.config, use_tui=not args.no_tui))
+    except KeyboardInterrupt:
+        logging.getLogger(__name__).info("Ctrl-Cを受信したため終了します")
 
 
 if __name__ == "__main__":
